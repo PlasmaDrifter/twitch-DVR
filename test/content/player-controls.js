@@ -73,11 +73,16 @@
   let lastRewoundState = null;
   let activeChannel = getChannelName();
   let controlsWereInjected = false;
+  let injectionScheduled = false;
+  const OFFLINE_RETRY_DELAYS_MS = [2000, 3000, 3000, 4000, 4000, 5000];
   let lastDvrSnapshot = null;
+  let lastDvrVideoEl = null;
+  let liveEdgeClearTicks = 0;
   let offlineCheckTimer = null;
   let offlineCheckInFlight = false;
   let offlineContinuationHandledForVod = null;
   let continuationCountdownTimer = null;
+  let lastSeekTransitionAt = 0;
 
   function getChannelName() {
     const parts = window.location.pathname.split("/").filter(Boolean);
@@ -400,6 +405,7 @@
       }
 
       const clientY = Math.round(rect.top + rect.height / 2);
+      lastSeekTransitionAt = Date.now();
       dispatchSeekbarClick(seekbar, clientX, clientY);
 
       setTimeout(() => {
@@ -563,7 +569,14 @@
       updateDvrSnapshot(video, { fromPause: true });
     });
 
-    const onVideoDrop = () => {
+    const onVideoDrop = (e) => {
+      if (
+        e?.type === "emptied" &&
+        Date.now() - lastSeekTransitionAt < 2500 &&
+        !hasOfflineOrRaidOverlay()
+      ) {
+        return;
+      }
       if (
         settings.enabled &&
         ((settings.continueVodOnOffline !== false && lastDvrSnapshot) ||
@@ -574,6 +587,8 @@
     };
     video.addEventListener("ended", onVideoDrop);
     video.addEventListener("emptied", onVideoDrop);
+    video.addEventListener("error", onVideoDrop);
+    video.addEventListener("abort", onVideoDrop);
 
     if (settings.enabled && isLiveChannelPage()) {
       updateDvrSnapshot(video, { fromPause: Boolean(video.paused) });
@@ -632,9 +647,23 @@
   function hasOfflineOrRaidOverlay() {
     return Boolean(
       document.querySelector(
-        '[data-a-target="player-overlay-offline"], [data-test-selector="channel-offline-banner"], [data-a-target="raid-banner"], .channel-status-info--offline'
+        '[data-a-target="player-overlay-offline"], [data-test-selector="channel-offline-banner"], [data-a-target="raid-banner"], [data-a-target="home-offline-hero"], [data-a-target="stream-offline-indicator"], .channel-status-info--offline, .home-offline-hero, .offline-embeds--wrapper'
       )
     );
+  }
+
+  function hasOfflineDropSignal(video, snapshot) {
+    if (!video || video.ended || Boolean(video.error) || hasOfflineOrRaidOverlay()) {
+      return true;
+    }
+    if (controlsWereInjected && !document.getElementById("tdvr-center-controls")) {
+      return true;
+    }
+    if (snapshot?.isDvrMode) {
+      if (lastDvrVideoEl && video !== lastDvrVideoEl) return true;
+      if (!isInDvrMode(video, getPlayerRoot(video))) return true;
+    }
+    return false;
   }
 
   function cancelOfflineContinuationBanner() {
@@ -646,21 +675,27 @@
     if (banner) banner.remove();
   }
 
-  function resetOfflineTracking() {
+  function clearOfflineCheckTimer() {
     if (offlineCheckTimer) {
       clearTimeout(offlineCheckTimer);
       offlineCheckTimer = null;
     }
+  }
+
+  function resetOfflineTracking() {
+    clearOfflineCheckTimer();
     offlineCheckInFlight = false;
     lastDvrSnapshot = null;
+    lastDvrVideoEl = null;
+    liveEdgeClearTicks = 0;
     cancelOfflineContinuationBanner();
   }
 
   function updateDvrSnapshot(video, { fromPause = false } = {}) {
     if (!settings.enabled || settings.continueVodOnOffline === false || !isLiveChannelPage() || !video) return;
-    const vodId = document.documentElement.dataset.twitchDvrVodId;
-    if (!vodId || !activeChannel) return;
+    if (!activeChannel) return;
 
+    const vodId = document.documentElement.dataset.twitchDvrVodId || null;
     const playerRoot = getPlayerRoot(video);
     const inDvr = isInDvrMode(video, playerRoot);
     const skipToLiveActive = hasSkipToLiveButton(playerRoot);
@@ -669,6 +704,14 @@
       isFinite(video.duration) && video.duration > 0 && video.duration < 1e7 ? video.duration : null;
     const curr = isFinite(video.currentTime) ? video.currentTime : null;
     if (curr === null) return;
+
+    const playerHealthyForClear =
+      !video.paused &&
+      !video.ended &&
+      !video.error &&
+      video.readyState >= 3 &&
+      !hasOfflineOrRaidOverlay() &&
+      (!lastDvrVideoEl || video === lastDvrVideoEl);
 
     if (inDvr) {
       let referenceEdge = liveEdge;
@@ -681,12 +724,22 @@
 
       const offsetFromLive = referenceEdge !== null ? Math.max(0, referenceEdge - curr) : null;
       const clearlyAtDvrEdge =
-        (finiteDuration !== null && finiteDuration - curr <= 4) ||
-        (!skipToLiveActive && offsetFromLive !== null && offsetFromLive <= 5);
+        !skipToLiveActive &&
+        ((finiteDuration !== null && finiteDuration - curr <= 4) ||
+          (offsetFromLive !== null && offsetFromLive <= 5));
 
       if (clearlyAtDvrEdge) {
-        lastDvrSnapshot = null;
+        if (playerHealthyForClear && lastDvrSnapshot) {
+          liveEdgeClearTicks += 1;
+          if (liveEdgeClearTicks >= 3) {
+            lastDvrSnapshot = null;
+            lastDvrVideoEl = null;
+            liveEdgeClearTicks = 0;
+          }
+        }
       } else if (skipToLiveActive || (curr > 0 && (offsetFromLive === null || offsetFromLive > 6))) {
+        liveEdgeClearTicks = 0;
+        lastDvrVideoEl = video;
         lastDvrSnapshot = {
           channel: activeChannel,
           vodId,
@@ -705,6 +758,8 @@
         const mseOffset = liveEdge !== null ? Math.max(0, liveEdge - curr) : 0;
         const approxPos = Math.max(0, Math.floor(broadcastElapsed - mseOffset));
         if (approxPos > 15) {
+          liveEdgeClearTicks = 0;
+          lastDvrVideoEl = video;
           lastDvrSnapshot = {
             channel: activeChannel,
             vodId,
@@ -715,10 +770,15 @@
           };
         }
       }
-    } else if (!video.paused) {
+    } else if (playerHealthyForClear && lastDvrSnapshot) {
       const offsetFromLive = liveEdge !== null ? Math.max(0, liveEdge - curr) : 0;
       if (offsetFromLive <= 8) {
-        lastDvrSnapshot = null;
+        liveEdgeClearTicks += 1;
+        if (liveEdgeClearTicks >= 3) {
+          lastDvrSnapshot = null;
+          lastDvrVideoEl = null;
+          liveEdgeClearTicks = 0;
+        }
       }
     }
   }
@@ -808,87 +868,112 @@
     } catch (e) { }
   }
 
-  async function runOfflineContinuationCheck(snapshot, retryAttempt = 0) {
+  async function runOfflineContinuationCheck(snapshot, offlineAttempt = 0, vodAttempt = 0) {
     const handledKey = snapshot.vodId || `live:${snapshot.channel}`;
-    if (
-      !settings.enabled ||
-      getChannelName() !== snapshot.channel ||
-      offlineContinuationHandledForVod === handledKey
-    ) {
-      offlineCheckInFlight = false;
-      return;
-    }
-
-    let res = await queryVodContinuation(snapshot.channel, snapshot.vodId);
-    if (
-      !res ||
-      !res.success ||
-      getChannelName() !== snapshot.channel ||
-      offlineContinuationHandledForVod === handledKey
-    ) {
-      offlineCheckInFlight = false;
-      return;
-    }
-
-    if (!res.isOffline) {
-      const v = getActiveVideo();
-      if ((hasOfflineOrRaidOverlay() || !v || v.ended) && retryAttempt < 3) {
-        offlineCheckTimer = setTimeout(() => runOfflineContinuationCheck(snapshot, retryAttempt + 1), 2500);
+    let scheduledRetry = false;
+    clearOfflineCheckTimer();
+    try {
+      if (
+        !settings.enabled ||
+        getChannelName() !== snapshot.channel ||
+        offlineContinuationHandledForVod === handledKey
+      ) {
         return;
       }
-      offlineCheckInFlight = false;
-      return;
-    }
 
-    // 1. Auto-stop and finish saving any active recording (or wait for in-flight download) before continuing
-    if (isRecordingLive && recordingChannel === snapshot.channel) {
-      await stopLiveRecording();
-      await new Promise((r) => setTimeout(r, 1000));
-      if (snapshot.hasDvrSnapshot && snapshot.vodId && !res.vodReady) {
-        const refreshed = await queryVodContinuation(snapshot.channel, snapshot.vodId);
-        if (refreshed?.success) res = refreshed;
-      }
-    } else if (activeServerDownloadPromise) {
-      await waitForActiveDownloadWithGrace();
-    }
-
-    if (
-      !settings.enabled ||
-      getChannelName() !== snapshot.channel ||
-      offlineContinuationHandledForVod === handledKey
-    ) {
-      offlineCheckInFlight = false;
-      return;
-    }
-
-    if (!snapshot.hasDvrSnapshot || settings.continueVodOnOffline === false || !snapshot.vodId) {
-      offlineContinuationHandledForVod = handledKey;
-      offlineCheckInFlight = false;
-      return;
-    }
-
-    if (!res.vodReady) {
-      if (retryAttempt < 1) {
-        offlineCheckTimer = setTimeout(() => runOfflineContinuationCheck(snapshot, retryAttempt + 1), 2500);
+      const res = await queryVodContinuation(snapshot.channel, snapshot.vodId);
+      if (
+        !res ||
+        !res.success ||
+        getChannelName() !== snapshot.channel ||
+        offlineContinuationHandledForVod === handledKey
+      ) {
         return;
       }
-      offlineContinuationHandledForVod = handledKey;
-      offlineCheckInFlight = false;
-      showHud("Stream ended (VOD unavailable for continuation)", 3500);
-      return;
-    }
 
-    if (typeof res.lengthSeconds === "number" && res.lengthSeconds > 0 && snapshot.positionSec >= res.lengthSeconds - 10) {
-      offlineContinuationHandledForVod = handledKey;
-      offlineCheckInFlight = false;
-      showHud("Reached end of stream");
-      return;
-    }
+      let currentRes = res;
+      if (!currentRes.isOffline) {
+        if (snapshot.hasDvrSnapshot && (!lastDvrSnapshot || lastDvrSnapshot.channel !== snapshot.channel)) {
+          return;
+        }
+        const v = getActiveVideo();
+        const stillInterrupted = hasOfflineDropSignal(v, snapshot) || (v && v.readyState < 2);
+        if (stillInterrupted && offlineAttempt < OFFLINE_RETRY_DELAYS_MS.length) {
+          const delayMs = OFFLINE_RETRY_DELAYS_MS[offlineAttempt];
+          scheduledRetry = true;
+          offlineCheckTimer = setTimeout(() => {
+            offlineCheckTimer = null;
+            runOfflineContinuationCheck(snapshot, offlineAttempt + 1, vodAttempt);
+          }, delayMs);
+          return;
+        }
+        return;
+      }
 
-    offlineContinuationHandledForVod = handledKey;
-    offlineCheckInFlight = false;
-    const resumeSec = Math.max(0, snapshot.positionSec - 2);
-    showVodContinuationBanner(snapshot.channel, snapshot.vodId, resumeSec);
+      const targetVodId = currentRes.resolvedVodId || snapshot.vodId || document.documentElement.dataset.twitchDvrVodId || null;
+
+      // 1. Auto-stop and finish saving any active recording (or wait for in-flight download) before continuing
+      if (isRecordingLive && recordingChannel === snapshot.channel) {
+        await stopLiveRecording();
+        await new Promise((r) => setTimeout(r, 1000));
+        if (snapshot.hasDvrSnapshot && targetVodId && !currentRes.vodReady) {
+          const refreshed = await queryVodContinuation(snapshot.channel, targetVodId);
+          if (refreshed?.success) currentRes = refreshed;
+        }
+      } else if (activeServerDownloadPromise) {
+        await waitForActiveDownloadWithGrace();
+      }
+
+      if (
+        !settings.enabled ||
+        getChannelName() !== snapshot.channel ||
+        offlineContinuationHandledForVod === handledKey
+      ) {
+        return;
+      }
+
+      const finalVodId = currentRes.resolvedVodId || targetVodId;
+      if (!snapshot.hasDvrSnapshot || settings.continueVodOnOffline === false || !finalVodId) {
+        offlineContinuationHandledForVod = handledKey;
+        return;
+      }
+
+      if (!currentRes.vodReady) {
+        if (vodAttempt < 3) {
+          scheduledRetry = true;
+          offlineCheckTimer = setTimeout(() => {
+            offlineCheckTimer = null;
+            runOfflineContinuationCheck({ ...snapshot, vodId: finalVodId }, offlineAttempt, vodAttempt + 1);
+          }, 2500);
+          return;
+        }
+        offlineContinuationHandledForVod = handledKey;
+        showHud("Stream ended (VOD unavailable for continuation)", 3500);
+        return;
+      }
+
+      const clearlyRewound = typeof snapshot.offsetFromLive === "number" && snapshot.offsetFromLive > 20;
+      if (
+        !clearlyRewound &&
+        typeof currentRes.lengthSeconds === "number" &&
+        currentRes.lengthSeconds > 0 &&
+        snapshot.positionSec >= currentRes.lengthSeconds - 10
+      ) {
+        offlineContinuationHandledForVod = handledKey;
+        showHud("Reached end of stream");
+        return;
+      }
+
+      offlineContinuationHandledForVod = handledKey;
+      const resumeSec = Math.max(0, snapshot.positionSec - 2);
+      showVodContinuationBanner(snapshot.channel, finalVodId, resumeSec);
+    } catch (err) {
+      console.error("[Twitch DVR] Offline check error:", err);
+    } finally {
+      if (!scheduledRetry) {
+        offlineCheckInFlight = false;
+      }
+    }
   }
 
   function maybeScheduleOfflineCheck() {
@@ -934,15 +1019,13 @@
       const playerStillHealthy =
         Boolean(v) &&
         !v.paused &&
-        !v.ended &&
         v.readyState >= 3 &&
-        !hasOfflineOrRaidOverlay() &&
-        (!controlsWereInjected || Boolean(document.getElementById("tdvr-center-controls")));
+        !hasOfflineDropSignal(v, snapshot);
 
       if (playerStillHealthy) return;
 
       offlineCheckInFlight = true;
-      runOfflineContinuationCheck(snapshot, 0);
+      runOfflineContinuationCheck(snapshot, 0, 0);
     }, 800);
   }
 
@@ -1635,8 +1718,6 @@
   // -------------------------------------------------------------
   // Centered Controls Injection
   // -------------------------------------------------------------
-  let injectionScheduled = false;
-
   function scheduleInjection() {
     if (injectionScheduled) return;
     injectionScheduled = true;
@@ -2050,8 +2131,10 @@
         (isRecordingLive && recordingChannel === activeChannel))
     ) {
       const v = getActiveVideo();
-      const missingControlsAfterMount = controlsWereInjected && !document.getElementById("tdvr-center-controls");
-      if (!v || hasOfflineOrRaidOverlay() || missingControlsAfterMount) {
+      const dropSnapshot = lastDvrSnapshot && lastDvrSnapshot.channel === activeChannel
+        ? lastDvrSnapshot
+        : { isDvrMode: false };
+      if (hasOfflineDropSignal(v, dropSnapshot)) {
         maybeScheduleOfflineCheck();
       }
     }
@@ -2075,6 +2158,22 @@
       }
     }, 250);
   });
+
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!settings.enabled || !lastDvrSnapshot) return;
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const skipBtn = target.closest(
+        'button[aria-label="Skip to Live"], button[data-a-target="player-skip-to-live-button"]'
+      );
+      if (skipBtn) {
+        resetOfflineTracking();
+      }
+    },
+    true
+  );
 
   const observeTarget = document.body || document.documentElement;
   if (observeTarget) {

@@ -1,6 +1,15 @@
-# Twitch DVR v1.5 - Release Notes
+# Twitch DVR v1.6 - Release Notes
 
-What's New in Version 1.5:
+What's New in Version 1.6:
+
+- Fixed Continue VOD on Stream End Reliability:
+  - Fixed a timer-state leak where retry timers spawned during initial live-to-DVR playback transitions left `offlineCheckTimer` set after exiting, blocking later stream-end VOD continuation checks.
+  - Added `try / finally` and timer cleanup guards so offline check state always resets cleanly between attempts, and skipped transient `emptied` drop triggers during quick seekbar transitions.
+  - Preserved the rewound DVR snapshot while Twitch's `Skip to Live` state is active, added recent-archive VOD lookup and `archiveVideo` metadata sync fallbacks, expanded offline overlay/drop detection, and prevented lagging `lengthSeconds` metadata from skipping continuation when visibly rewound.
+
+---
+
+Previous Changes (v1.5):
 
 - Improved Continue VOD on Stream End Reliability:
   - Fixed live-edge calculation in DVR mode so `video.duration` is checked alongside MSE `seekable.end`, preventing the rewound playback snapshot from clearing early while behind live.

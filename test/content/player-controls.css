@@ -502,7 +502,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  z-index: 99999;
+  z-index: 2147483647;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   color: #efeff1;
   font-size: 12.5px;

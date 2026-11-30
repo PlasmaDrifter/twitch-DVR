@@ -331,7 +331,7 @@ async function checkVodContinuation(channel, vodId) {
   const hasVod = Boolean(vodId);
   const query = hasVod
     ? "query($login:String!,$vodID:ID!){user(login:$login){stream{id}} video(id:$vodID){id status lengthSeconds}}"
-    : "query($login:String!){user(login:$login){stream{id}}}";
+    : "query($login:String!){user(login:$login){stream{id} videos(first:3,sort:TIME,type:ARCHIVE){edges{node{id status lengthSeconds createdAt}}}}}";
   const variables = hasVod ? { login: cleanChannel, vodID: String(vodId) } : { login: cleanChannel };
 
   const res = await fetchWithTimeout(
@@ -353,14 +353,31 @@ async function checkVodContinuation(channel, vodId) {
 
   const data = await res.json();
   const stream = data?.data?.user?.stream || null;
-  const video = data?.data?.video || null;
+  let video = data?.data?.video || null;
 
-  return {
+  if (!video && !hasVod && stream === null) {
+    const recentEdge = data?.data?.user?.videos?.edges?.find((e) => e?.node?.id);
+    if (recentEdge?.node?.id) {
+      const createdMs = Date.parse(recentEdge.node.createdAt || "");
+      if (isNaN(createdMs) || Date.now() - createdMs < 24 * 60 * 60 * 1000) {
+        video = recentEdge.node;
+      }
+    }
+  }
+
+  const result = {
     isOffline: stream === null,
     vodReady: Boolean(video?.id),
+    resolvedVodId: video?.id || vodId || null,
     vodStatus: video?.status || null,
     lengthSeconds: typeof video?.lengthSeconds === "number" ? video.lengthSeconds : null,
   };
+  console.log("[Twitch DVR] checkVodContinuation:", {
+    channel: cleanChannel,
+    requestedVodId: vodId || null,
+    ...result,
+  });
+  return result;
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

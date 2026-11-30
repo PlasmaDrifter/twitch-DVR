@@ -125,16 +125,7 @@
       }
 
       if (targetNode?.id) {
-        globalThis.vodID = targetNode.id;
-        try {
-          document.documentElement.dataset.twitchDvrVodId = targetNode.id;
-        } catch (e) { }
-        if (targetNode.createdAt) {
-          globalThis.vodCreatedAt = targetNode.createdAt;
-          try {
-            document.documentElement.dataset.twitchDvrCreatedAt = targetNode.createdAt;
-          } catch (e) { }
-        }
+        syncRecordingVodNode(targetNode);
         broadcastStatus();
         return targetNode.id;
       }
@@ -163,8 +154,27 @@
     activeVodFetchPromise = promise;
   }
 
+  function syncRecordingVodNode(node) {
+    if (!node?.id || !currentChannel) return false;
+    const vodChanged = globalThis.vodID !== node.id;
+    globalThis.vodID = node.id;
+    try {
+      document.documentElement.dataset.twitchDvrVodId = node.id;
+    } catch (e) { }
+    if (node.createdAt) {
+      globalThis.vodCreatedAt = node.createdAt;
+      try {
+        document.documentElement.dataset.twitchDvrCreatedAt = node.createdAt;
+      } catch (e) { }
+    }
+    return vodChanged;
+  }
+
   function broadcastStatus() {
     try {
+      if (globalThis.vodID) {
+        document.documentElement.dataset.twitchDvrVodId = globalThis.vodID;
+      }
       if (globalThis.vodCreatedAt) {
         document.documentElement.dataset.twitchDvrCreatedAt = globalThis.vodCreatedAt;
       }
@@ -587,20 +597,15 @@
           if (val.currentUser === null) isLoggedInUser = false;
           else if (typeof val.currentUser === "object") isLoggedInUser = true;
         }
+        if (val?.archiveVideo?.id && val?.archiveVideo?.status === "RECORDING") {
+          if (syncRecordingVodNode(val.archiveVideo)) {
+            vodChanged = true;
+          }
+        }
         if (val?.__typename === "VideoConnection" && Array.isArray(val.edges)) {
           const recordingNode = val.edges.find((e) => e?.node?.status === "RECORDING")?.node;
-          if (recordingNode?.id && currentChannel) {
-            vodChanged = globalThis.vodID !== recordingNode.id;
-            globalThis.vodID = recordingNode.id;
-            try {
-              document.documentElement.dataset.twitchDvrVodId = recordingNode.id;
-            } catch (e) { }
-            if (recordingNode.createdAt) {
-              globalThis.vodCreatedAt = recordingNode.createdAt;
-              try {
-                document.documentElement.dataset.twitchDvrCreatedAt = recordingNode.createdAt;
-              } catch (e) { }
-            }
+          if (syncRecordingVodNode(recordingNode)) {
+            vodChanged = true;
           }
         }
         return val;
