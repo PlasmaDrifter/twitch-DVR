@@ -1,15 +1,37 @@
-# Twitch DVR v1.2 - Release Notes
+# Twitch DVR v1.5 - Release Notes
 
-What's New in Version 1.2:
+What's New in Version 1.5:
 
-- Memory Leak Fix for Continuous & Overnight Playback:
-  Eliminated the 24/7 background MediaRecorder and video captureStream pipeline. Twitch DVR now runs with zero background buffer allocation while watching live streams, keeping memory usage completely flat even during multi-day or continuous overnight viewing sessions.
-
-- On-Demand Server DVR Optimization:
-  Quick Clip and Live Recording operate on-demand directly via Twitch's server CDN archives, preserving 1080p60 source fidelity with zero CPU/GPU overhead.
-  For live recording on channels without VOD archives, dedicated local recording is only initialized when the user clicks REC and is cleanly torn down immediately upon stopping.
+- Improved Continue VOD on Stream End Reliability:
+  - Fixed live-edge calculation in DVR mode so `video.duration` is checked alongside MSE `seekable.end`, preventing the rewound playback snapshot from clearing early while behind live.
+  - Bound `<video>` event listeners on player/video swaps even when player controls are already mounted or hidden, and refreshed snapshot state when VOD metadata updates.
+  - Expanded offline GQL check retries when an offline overlay, ended video, or unmounted player is detected so brief Twitch stream-status lag doesn't abort continuation.
 
 ---
+
+Previous Changes (v1.4):
+
+- Continue VOD on Stream End:
+  - When watching behind live in DVR mode and the broadcaster goes offline, a cancellable 3-second banner lets you continue watching seamlessly from your exact timestamp on the archived VOD without getting cut off by the offline or raid screen.
+  - Automatically finishes any in-progress recording or clip download before navigating.
+
+- Opt-In Full VOD Download & Live-Edge Recording Split:
+  - Added an opt-in "Full VOD" button setting under Record & Clips to save an entire stream from 00:00 up to now, with automatic ~800 MB / 30-minute part splitting and cancellation support to prevent high RAM usage on long streams.
+  - `[REC]` now consistently records the live broadcast edge while `[Clip]` stays anchored to your current playhead position.
+
+- Compact Settings Popup Redesign:
+  - Redesigned both the Record & Clips and Player tabs into a compact, no-scroll layout with clear tooltips and keyboard focus indicators.
+
+---
+
+Previous Changes (v1.3):
+- Eliminated redundant local MediaRecorder buffering during Server DVR recordings when a stream VOD archive is available.
+- Replaced the 1.5s DOM polling interval with a debounced MutationObserver and per-tab stream status updates.
+- Fixed live-edge rewind/clip edge cases, fullscreen speed flyout placement, speed auto-reset on catch-up, and worker-pool segment downloading.
+
+Previous Changes (v1.2):
+- Eliminated 24/7 background MediaRecorder/captureStream buffering during normal live playback.
+- On-demand Server DVR clipping and recording with local fallback only when needed.
 
 Previous Changes (v1.1):
 - Lossless Server DVR live recording ([REC] button) in pristine 1080p60 MP4.

@@ -14,9 +14,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   const rewindInputs = document.querySelectorAll("#rewind-buttons-card input");
   const forwardButtonsCard = document.getElementById("forward-buttons-card");
   const forwardInputs = document.querySelectorAll("#forward-buttons-card input");
+  const quickSeekMatrixCard = document.getElementById("quick-seek-matrix-card");
   const shortcutsCard = document.getElementById("shortcuts-card");
   const toggleHomeAutoplay = document.getElementById("toggle-prevent-home-autoplay");
   const homeAutoplayCard = document.getElementById("home-autoplay-card");
+  const toggleContinueVod = document.getElementById("toggle-continue-vod-on-offline");
+  const continueVodCard = document.getElementById("continue-vod-card");
   const reloadBtn = document.getElementById("reload-tab-btn");
 
   // Tabs
@@ -29,7 +32,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Recording & Clips Elements
   const toggleClipButton = document.getElementById("toggle-clip-button");
-  const clipButtonCard = document.getElementById("clip-button-card");
+  const captureButtonsCard = document.getElementById("capture-buttons-card");
   const clipDurationCard = document.getElementById("clip-duration-card");
   const clipChips = document.querySelectorAll("#clip-duration-card .clip-chip");
   const bitrateChips = document.querySelectorAll("#record-bitrate-chips .clip-chip");
@@ -37,17 +40,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   const saveClipBtnText = document.getElementById("save-clip-btn-text");
 
   const toggleRecordButton = document.getElementById("toggle-record-button");
-  const recordButtonCard = document.getElementById("record-button-card");
+  const toggleFullStreamButton = document.getElementById("toggle-full-stream-button");
   const recordActionCard = document.getElementById("record-action-card");
   const btnToggleRecordNow = document.getElementById("btn-toggle-record-now");
   const recordBtnText = document.getElementById("record-btn-text");
   const popupRecDot = document.getElementById("popup-rec-dot");
   const recordStatusRow = document.getElementById("record-status-row");
+  const recordIdleHint = document.getElementById("record-idle-hint");
   const recordTimerText = document.getElementById("record-timer-text");
 
   const statusDot = document.getElementById("status-dot");
   const statusChannel = document.getElementById("status-channel");
   const statusSubtext = document.getElementById("status-subtext");
+
+  const DEFAULT_SEEK_MAP = { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false };
 
   let activeTwitchTabId = null;
   let isInitialized = false;
@@ -75,19 +81,30 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (tabBtnRecordings) tabBtnRecordings.addEventListener("click", () => switchTab("recordings"));
   if (tabBtnShortcuts) tabBtnShortcuts.addEventListener("click", () => switchTab("shortcuts"));
 
+  function updateQuickSeekAvailability() {
+    const active = toggle.checked && togglePlayerButtons.checked;
+    if (quickSeekMatrixCard) {
+      quickSeekMatrixCard.classList.toggle("disabled", !active);
+    }
+    rewindInputs.forEach((inp) => {
+      inp.disabled = !active;
+    });
+    forwardInputs.forEach((inp) => {
+      inp.disabled = !active;
+    });
+  }
+
   function updateDependencies(isEnabled) {
     const cards = [
       incognitoModeCard,
       playerButtonsCard,
       speedButtonCard,
-      rewindButtonsCard,
-      forwardButtonsCard,
-      clipButtonCard,
+      captureButtonsCard,
       clipDurationCard,
-      recordButtonCard,
       recordActionCard,
       hotkeysCard,
       seekStepCard,
+      continueVodCard,
       homeAutoplayCard,
       shortcutsCard,
     ];
@@ -97,14 +114,15 @@ document.addEventListener("DOMContentLoaded", async () => {
       toggleSpeedButton,
       toggleClipButton,
       toggleRecordButton,
+      toggleFullStreamButton,
       toggleHotkeys,
+      toggleContinueVod,
       toggleHomeAutoplay,
     ];
 
     cards.forEach((c) => {
       if (c) {
-        if (isEnabled) c.classList.remove("disabled");
-        else c.classList.add("disabled");
+        c.classList.toggle("disabled", !isEnabled);
       }
     });
 
@@ -120,16 +138,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       chip.disabled = !isEnabled;
     });
 
-    if (btnSaveClipNow) btnSaveClipNow.disabled = !isEnabled;
-    if (btnToggleRecordNow) btnToggleRecordNow.disabled = !isEnabled;
-
-    rewindInputs.forEach((inp) => {
-      inp.disabled = !isEnabled;
+    bitrateChips.forEach((chip) => {
+      chip.disabled = !isEnabled;
     });
 
-    forwardInputs.forEach((inp) => {
-      inp.disabled = !isEnabled;
-    });
+    if (btnSaveClipNow) btnSaveClipNow.disabled = !isEnabled || !activeTwitchTabId;
+    if (btnToggleRecordNow) btnToggleRecordNow.disabled = !isEnabled || !activeTwitchTabId;
+
+    updateQuickSeekAvailability();
   }
 
   function markNeedsReload() {
@@ -166,35 +182,23 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function setSelectedStep(step) {
     stepChips.forEach((chip) => {
-      if (parseInt(chip.dataset.step, 10) === step) {
-        chip.classList.add("active");
-      } else {
-        chip.classList.remove("active");
-      }
+      chip.classList.toggle("active", parseInt(chip.dataset.step, 10) === step);
     });
   }
 
   function setSelectedClipDuration(sec) {
     clipChips.forEach((chip) => {
-      if (parseInt(chip.dataset.clipSec, 10) === sec) {
-        chip.classList.add("active");
-      } else {
-        chip.classList.remove("active");
-      }
+      chip.classList.toggle("active", parseInt(chip.dataset.clipSec, 10) === sec);
     });
     const label = sec >= 60 ? `${Math.round(sec / 60)}m` : `${sec}s`;
     if (saveClipBtnText) {
-      saveClipBtnText.textContent = `Save Last ${label} Clip Now`;
+      saveClipBtnText.textContent = `Save ${label} Clip`;
     }
   }
 
   function setSelectedBitrate(bps) {
     bitrateChips.forEach((chip) => {
-      if (parseInt(chip.dataset.bitrate, 10) === bps) {
-        chip.classList.add("active");
-      } else {
-        chip.classList.remove("active");
-      }
+      chip.classList.toggle("active", parseInt(chip.dataset.bitrate, 10) === bps);
     });
   }
 
@@ -203,14 +207,54 @@ document.addEventListener("DOMContentLoaded", async () => {
       btnToggleRecordNow.classList.add("recording");
       if (recordBtnText) recordBtnText.textContent = "Stop & Save Recording";
       if (popupRecDot) popupRecDot.style.display = "inline-block";
-      if (recordStatusRow) recordStatusRow.style.display = "flex";
-      if (recordTimerText) recordTimerText.textContent = `Recording: ${elapsed || "00:00"}`;
+      if (recordIdleHint) recordIdleHint.style.display = "none";
+      if (recordStatusRow) recordStatusRow.style.display = "inline-flex";
+      if (recordTimerText) recordTimerText.textContent = elapsed || "00:00";
     } else {
       btnToggleRecordNow.classList.remove("recording");
       if (recordBtnText) recordBtnText.textContent = "Start Live Recording";
       if (popupRecDot) popupRecDot.style.display = "none";
+      if (recordIdleHint) recordIdleHint.style.display = "inline";
       if (recordStatusRow) recordStatusRow.style.display = "none";
     }
+  }
+
+  function bindCheckboxGroup(inputs, storageKey) {
+    inputs.forEach((inp) => {
+      inp.addEventListener("change", async () => {
+        const updated = {};
+        inputs.forEach((el) => {
+          updated[el.dataset.step] = el.checked;
+        });
+        await chrome.storage.local.set({ [storageKey]: updated });
+      });
+    });
+  }
+
+  function isTwitchUrl(url) {
+    if (!url) return false;
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      return host === "twitch.tv" || host.endsWith(".twitch.tv");
+    } catch {
+      return false;
+    }
+  }
+
+  async function findTwitchTab() {
+    try {
+      const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (activeTabs?.[0] && isTwitchUrl(activeTabs[0].url)) {
+        return activeTabs[0].id;
+      }
+
+      const winTabs = await chrome.tabs.query({ currentWindow: true, url: "*://*.twitch.tv/*" });
+      if (winTabs?.length > 0) return winTabs[0].id;
+
+      const allTabs = await chrome.tabs.query({ url: "*://*.twitch.tv/*" });
+      if (allTabs?.length > 0) return allTabs[0].id;
+    } catch (e) { }
+    return null;
   }
 
   // 1. Load stored state
@@ -222,13 +266,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     enableSpeedButton: true,
     enableClipButton: true,
     enableRecordButton: true,
+    enableFullStreamButton: false,
     clipDurationSeconds: 120,
     recordingBitrate: 8500000,
     enableHotkeys: true,
     seekStepSeconds: 10,
-    rewindButtons: { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false },
-    forwardButtons: { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false },
-    streamStatus: null,
+    continueVodOnOffline: true,
+    rewindButtons: { ...DEFAULT_SEEK_MAP },
+    forwardButtons: { ...DEFAULT_SEEK_MAP },
   });
 
   toggle.checked = res.enabled !== false;
@@ -242,35 +287,58 @@ document.addEventListener("DOMContentLoaded", async () => {
   toggleSpeedButton.checked = res.enableSpeedButton !== false;
   toggleClipButton.checked = res.enableClipButton !== false;
   toggleRecordButton.checked = res.enableRecordButton !== false;
+  toggleFullStreamButton.checked = res.enableFullStreamButton === true;
   toggleHotkeys.checked = res.enableHotkeys !== false;
+  toggleContinueVod.checked = res.continueVodOnOffline !== false;
   toggleHomeAutoplay.checked = res.preventHomeAutoplay === true;
 
-  const currentStep = res.seekStepSeconds || 10;
-  setSelectedStep(currentStep);
+  setSelectedStep(res.seekStepSeconds || 10);
 
   currentClipSec = res.clipDurationSeconds || 120;
   setSelectedClipDuration(currentClipSec);
 
-  const currentBitrate = res.recordingBitrate || 8500000;
-  setSelectedBitrate(currentBitrate);
+  setSelectedBitrate(res.recordingBitrate || 8500000);
 
-  const savedRewind = res.rewindButtons || { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false };
+  const savedRewind = res.rewindButtons || DEFAULT_SEEK_MAP;
   rewindInputs.forEach((inp) => {
-    const stepKey = inp.dataset.step;
-    inp.checked = savedRewind[stepKey] === true;
+    inp.checked = savedRewind[inp.dataset.step] === true;
   });
 
-  const savedForward = res.forwardButtons || { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false };
+  const savedForward = res.forwardButtons || DEFAULT_SEEK_MAP;
   forwardInputs.forEach((inp) => {
-    const stepKey = inp.dataset.step;
-    inp.checked = savedForward[stepKey] === true;
+    inp.checked = savedForward[inp.dataset.step] === true;
   });
 
+  // 2. Detect active Twitch tab and query per-tab status
+  activeTwitchTabId = await findTwitchTab();
   updateDependencies(toggle.checked);
-  renderStatus(res.streamStatus);
+
+  if (activeTwitchTabId) {
+    reloadBtn.disabled = false;
+    reloadBtn.title = "Reload Twitch Tab";
+
+    chrome.tabs.sendMessage(activeTwitchTabId, { type: "TDVR_GET_TAB_STATUS" }, (resp) => {
+      if (chrome.runtime.lastError || !resp?.status) {
+        renderStatus(null);
+      } else {
+        renderStatus(resp.status);
+      }
+    });
+
+    chrome.tabs.sendMessage(activeTwitchTabId, { type: "TDVR_GET_RECORD_STATUS" }, (resp) => {
+      if (!chrome.runtime.lastError && resp && typeof resp.isRecording === "boolean") {
+        updatePopupRecordingUI(resp.isRecording, resp.elapsed);
+      }
+    });
+  } else {
+    reloadBtn.disabled = true;
+    reloadBtn.title = "No Twitch tab found";
+    renderStatus(null);
+  }
+
   isInitialized = true;
 
-  // 2. Event Listeners
+  // 3. Event Listeners
   toggle.addEventListener("change", async () => {
     const isEnabled = toggle.checked;
     updateDependencies(isEnabled);
@@ -284,6 +352,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   togglePlayerButtons.addEventListener("change", async () => {
+    updateQuickSeekAvailability();
     await chrome.storage.local.set({ enablePlayerButtons: togglePlayerButtons.checked });
   });
 
@@ -314,19 +383,16 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   btnSaveClipNow.addEventListener("click", async () => {
     if (!activeTwitchTabId) return;
+    btnSaveClipNow.disabled = true;
+    if (saveClipBtnText) saveClipBtnText.textContent = "Capturing Clip...";
     try {
-      btnSaveClipNow.disabled = true;
-      if (saveClipBtnText) saveClipBtnText.textContent = "Capturing Clip...";
       await chrome.tabs.sendMessage(activeTwitchTabId, {
         type: "TDVR_TRIGGER_CLIP",
         duration: currentClipSec,
       });
-      setTimeout(() => {
-        btnSaveClipNow.disabled = false;
-        setSelectedClipDuration(currentClipSec);
-      }, 1500);
     } catch (e) {
-      btnSaveClipNow.disabled = false;
+    } finally {
+      btnSaveClipNow.disabled = !toggle.checked;
       setSelectedClipDuration(currentClipSec);
     }
   });
@@ -335,38 +401,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     await chrome.storage.local.set({ enableRecordButton: toggleRecordButton.checked });
   });
 
+  toggleFullStreamButton.addEventListener("change", async () => {
+    await chrome.storage.local.set({ enableFullStreamButton: toggleFullStreamButton.checked });
+  });
+
   btnToggleRecordNow.addEventListener("click", async () => {
     if (!activeTwitchTabId) return;
     try {
-      await chrome.tabs.sendMessage(activeTwitchTabId, {
+      const resp = await chrome.tabs.sendMessage(activeTwitchTabId, {
         type: "TDVR_TOGGLE_RECORD",
       });
+      if (resp && typeof resp.isRecording === "boolean") {
+        updatePopupRecordingUI(resp.isRecording, "00:00");
+      }
     } catch (e) { }
   });
 
-  rewindInputs.forEach((inp) => {
-    inp.addEventListener("change", async () => {
-      const stepKey = inp.dataset.step;
-      const data = await chrome.storage.local.get({
-        rewindButtons: { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false },
-      });
-      const current = data.rewindButtons || { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false };
-      current[stepKey] = inp.checked;
-      await chrome.storage.local.set({ rewindButtons: current });
-    });
-  });
-
-  forwardInputs.forEach((inp) => {
-    inp.addEventListener("change", async () => {
-      const stepKey = inp.dataset.step;
-      const data = await chrome.storage.local.get({
-        forwardButtons: { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false },
-      });
-      const current = data.forwardButtons || { "30s": false, "1m": true, "3m": false, "5m": true, "10m": false, "30m": false };
-      current[stepKey] = inp.checked;
-      await chrome.storage.local.set({ forwardButtons: current });
-    });
-  });
+  bindCheckboxGroup(rewindInputs, "rewindButtons");
+  bindCheckboxGroup(forwardInputs, "forwardButtons");
 
   toggleHotkeys.addEventListener("change", async () => {
     await chrome.storage.local.set({ enableHotkeys: toggleHotkeys.checked });
@@ -380,71 +432,42 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   });
 
+  toggleContinueVod.addEventListener("change", async () => {
+    await chrome.storage.local.set({ continueVodOnOffline: toggleContinueVod.checked });
+  });
+
   toggleHomeAutoplay.addEventListener("change", async () => {
     await chrome.storage.local.set({ preventHomeAutoplay: toggleHomeAutoplay.checked });
     markNeedsReload();
   });
 
-  // 3. Detect active Twitch tab
-  async function findTwitchTab() {
-    try {
-      const activeTabs = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (activeTabs && activeTabs[0]?.url?.includes("twitch.tv")) {
-        return activeTabs[0].id;
-      }
-
-      const winTabs = await chrome.tabs.query({ currentWindow: true, url: "*://*.twitch.tv/*" });
-      if (winTabs && winTabs.length > 0) return winTabs[0].id;
-
-      const allTabs = await chrome.tabs.query({ url: "*://*.twitch.tv/*" });
-      if (allTabs && allTabs.length > 0) return allTabs[0].id;
-
-      if (activeTabs && activeTabs[0]?.id) return activeTabs[0].id;
-    } catch (e) { }
-    return null;
-  }
-
-  activeTwitchTabId = await findTwitchTab();
-  if (activeTwitchTabId) {
-    reloadBtn.disabled = false;
-    reloadBtn.title = "Reload Twitch Tab";
-
-    // Query active tab for recording status
-    try {
-      chrome.tabs.sendMessage(activeTwitchTabId, { type: "TDVR_GET_RECORD_STATUS" }, (resp) => {
-        if (resp && typeof resp.isRecording === "boolean") {
-          updatePopupRecordingUI(resp.isRecording, resp.elapsed);
-        }
-      });
-    } catch (e) { }
-  } else {
-    reloadBtn.disabled = true;
-    reloadBtn.title = "No Twitch tab found";
-  }
-
   // 4. Reload Button Handler
+  function createReloadSvg(className, d, stroke = "currentColor", strokeWidth = "2.3") {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    if (className) svg.setAttribute("class", className);
+    svg.setAttribute("width", "14");
+    svg.setAttribute("height", "14");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", stroke);
+    svg.setAttribute("stroke-width", strokeWidth);
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+    return svg;
+  }
+
   function doReload(tabId) {
     chrome.tabs.reload(tabId);
     clearNeedsReload();
 
     reloadBtn.disabled = true;
     reloadBtn.textContent = "";
-
-    const spinSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    spinSvg.setAttribute("class", "spin-icon");
-    spinSvg.setAttribute("width", "14");
-    spinSvg.setAttribute("height", "14");
-    spinSvg.setAttribute("viewBox", "0 0 24 24");
-    spinSvg.setAttribute("fill", "none");
-    spinSvg.setAttribute("stroke", "currentColor");
-    spinSvg.setAttribute("stroke-width", "2.5");
-    spinSvg.setAttribute("stroke-linecap", "round");
-    spinSvg.setAttribute("stroke-linejoin", "round");
-
-    const spinPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    spinPath.setAttribute("d", "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67");
-    spinSvg.appendChild(spinPath);
-    reloadBtn.appendChild(spinSvg);
+    reloadBtn.appendChild(
+      createReloadSvg("spin-icon", "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67", "currentColor", "2.5")
+    );
 
     setTimeout(() => {
       reloadBtn.textContent = "";
@@ -457,7 +480,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       checkSvg.setAttribute("stroke-width", "2.5");
       checkSvg.setAttribute("stroke-linecap", "round");
       checkSvg.setAttribute("stroke-linejoin", "round");
-
       const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
       polyline.setAttribute("points", "20 6 9 17 4 12");
       checkSvg.appendChild(polyline);
@@ -465,21 +487,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       setTimeout(() => {
         reloadBtn.textContent = "";
-        const reloadSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        reloadSvg.setAttribute("class", "reload-icon");
-        reloadSvg.setAttribute("width", "14");
-        reloadSvg.setAttribute("height", "14");
-        reloadSvg.setAttribute("viewBox", "0 0 24 24");
-        reloadSvg.setAttribute("fill", "none");
-        reloadSvg.setAttribute("stroke", "currentColor");
-        reloadSvg.setAttribute("stroke-width", "2.3");
-        reloadSvg.setAttribute("stroke-linecap", "round");
-        reloadSvg.setAttribute("stroke-linejoin", "round");
-
-        const reloadPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        reloadPath.setAttribute("d", "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67");
-        reloadSvg.appendChild(reloadPath);
-        reloadBtn.appendChild(reloadSvg);
+        reloadBtn.appendChild(
+          createReloadSvg("reload-icon", "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67")
+        );
         reloadBtn.disabled = false;
       }, 800);
     }, 450);
@@ -494,15 +504,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.streamStatus) {
-      renderStatus(changes.streamStatus.newValue);
-    }
-  });
-
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (sender?.tab?.id && activeTwitchTabId && sender.tab.id !== activeTwitchTabId) return;
     if (msg?.type === "TDVR_RECORD_STATUS") {
       updatePopupRecordingUI(msg.isRecording, msg.elapsed);
+    } else if (msg?.type === "TDVR_STREAM_STATUS") {
+      renderStatus(msg.status);
     }
   });
 });

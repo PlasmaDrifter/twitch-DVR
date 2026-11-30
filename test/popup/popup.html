@@ -200,10 +200,19 @@
     }
 
     .setting-desc {
-      font-size: 10.5px;
-      color: #7d7d8e;
+      font-size: 11px;
+      color: #9494a8;
       line-height: 1.25;
       margin-top: 1px;
+    }
+
+    button:focus-visible,
+    .switch input:focus-visible + .slider,
+    .seek-pill:has(input:focus-visible),
+    .capture-toggle-pill:has(input:focus-visible),
+    .rewind-item:has(input:focus-visible) {
+      outline: 2px solid #a970ff;
+      outline-offset: 1px;
     }
 
     /* Slider Switch */
@@ -309,76 +318,152 @@
       font-weight: 600;
     }
 
-    /* In-Player Rewind Checkboxes */
-    .rewind-grid {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      margin-top: 5px;
+    /* Compact Player Tab Controls */
+    .toggle-card.compact {
+      padding: 6px 0;
     }
 
-    .rewind-item {
+    .switch.compact {
+      width: 28px;
+      height: 16px;
+    }
+
+    .switch.compact .slider:before {
+      height: 12px;
+      width: 12px;
+      left: 2px;
+      bottom: 2px;
+    }
+
+    .switch.compact input:checked + .slider:before {
+      transform: translateX(12px);
+    }
+
+    .compact-toggle-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+      padding: 7px 0;
+      border-bottom: 1px solid #1a1a22;
+    }
+
+    .compact-toggle-tile {
       display: flex;
       align-items: center;
-      gap: 5px;
-      padding: 5px 6px;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 8px;
       background: #15151c;
       border: 1px solid #23232e;
       border-radius: 5px;
       cursor: pointer;
-      transition: all 0.15s ease;
-      user-select: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
     }
 
-    .rewind-item:hover {
-      background: #1c1c24;
-      border-color: #3b3b4d;
+    .compact-toggle-tile:hover:not(.disabled) {
+      background: #1a1a23;
+      border-color: #363647;
     }
 
-    .rewind-item input {
-      display: none;
+    .compact-toggle-tile.disabled {
+      opacity: 0.35;
+      pointer-events: none;
+      cursor: not-allowed;
     }
 
-    .rewind-checkbox-box {
-      width: 14px;
-      height: 14px;
-      border-radius: 3px;
-      border: 1px solid #4a4a5e;
-      background: #101015;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-shrink: 0;
-      transition: all 0.15s ease;
-      color: #ffffff;
-    }
-
-    .rewind-check-icon {
-      opacity: 0;
-      transform: scale(0.6);
-      transition: all 0.15s ease;
-    }
-
-    .rewind-item input:checked + .rewind-checkbox-box {
-      background: #9146ff;
-      border-color: #9146ff;
-    }
-
-    .rewind-item input:checked + .rewind-checkbox-box .rewind-check-icon {
-      opacity: 1;
-      transform: scale(1);
-    }
-
-    .rewind-item:has(input:checked) {
-      border-color: rgba(145, 70, 255, 0.45);
-      background: rgba(145, 70, 255, 0.08);
-    }
-
-    .rewind-name {
+    .compact-tile-label {
       font-size: 11px;
       font-weight: 500;
       color: #efeff1;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Unified Quick-Seek Matrix */
+    .seek-matrix-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 7px 0 2px;
+      transition: opacity 0.15s ease;
+    }
+
+    .seek-matrix-card.disabled {
+      opacity: 0.35;
+      pointer-events: none;
+      cursor: not-allowed;
+    }
+
+    .seek-matrix-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .seek-matrix-hint {
+      font-size: 11px;
+      color: #9494a8;
+    }
+
+    .seek-strip-row {
+      display: grid;
+      grid-template-columns: 46px 1fr;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .seek-row-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #9494a8;
+      white-space: nowrap;
+    }
+
+    .seek-strip {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 3px;
+    }
+
+    .seek-pill {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 24px;
+      background: #15151c;
+      border: 1px solid #23232e;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      color: #9494a8;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .seek-pill:hover {
+      background: #1c1c26;
+      border-color: #3b3b4d;
+      color: #efeff1;
+    }
+
+    .seek-pill input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+      pointer-events: none;
+    }
+
+    .seek-pill:has(input:checked) {
+      background: rgba(145, 70, 255, 0.22);
+      border-color: #9146ff;
+      color: #ffffff;
+      font-weight: 600;
     }
 
     /* Tabs Bar */
@@ -420,6 +505,200 @@
 
     .tab-panel.active {
       display: flex;
+    }
+
+    /* Compact Record & Clips Tab */
+    .compact-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 7px 0;
+      border-bottom: 1px solid #1a1a22;
+      transition: opacity 0.15s ease;
+    }
+
+    .compact-section:last-child {
+      border-bottom: none;
+      padding-bottom: 2px;
+    }
+
+    .compact-section.disabled {
+      opacity: 0.35;
+      pointer-events: none;
+      cursor: not-allowed;
+    }
+
+    .section-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .section-hint {
+      font-size: 11px;
+      color: #9494a8;
+      white-space: nowrap;
+    }
+
+    .capture-toggle-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .capture-toggle-pill {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 28px;
+      padding: 0 6px;
+      background: #15151c;
+      border: 1px solid #23232e;
+      border-radius: 5px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 11px;
+      font-weight: 500;
+      color: #9494a8;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .capture-toggle-pill:hover:not(.disabled) {
+      background: #1a1a24;
+      border-color: #363647;
+      color: #efeff1;
+    }
+
+    .capture-toggle-pill.disabled {
+      opacity: 0.35;
+      pointer-events: none;
+      cursor: not-allowed;
+    }
+
+    .capture-toggle-pill input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+      pointer-events: none;
+    }
+
+    .capture-check-box {
+      width: 13px;
+      height: 13px;
+      border-radius: 3px;
+      border: 1px solid #4a4a5e;
+      background: #101015;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: #ffffff;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .capture-check-icon {
+      opacity: 0;
+      transform: scale(0.6);
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+
+    .capture-toggle-pill input:checked + .capture-check-box {
+      background: #9146ff;
+      border-color: #9146ff;
+    }
+
+    .capture-toggle-pill input:checked + .capture-check-box .capture-check-icon {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .capture-toggle-pill:has(input:checked) {
+      border-color: rgba(145, 70, 255, 0.5);
+      background: rgba(145, 70, 255, 0.1);
+      color: #efeff1;
+    }
+
+    .clip-action-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .clip-chips.segmented {
+      display: flex;
+      background: #15151c;
+      border: 1px solid #23232e;
+      border-radius: 5px;
+      overflow: hidden;
+      margin-top: 0;
+      height: 28px;
+    }
+
+    .clip-chips.segmented .clip-chip {
+      flex: 1;
+      background: transparent;
+      border: none;
+      border-right: 1px solid #23232e;
+      border-radius: 0;
+      padding: 0;
+      height: 100%;
+      color: #9494a8;
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .clip-chips.segmented .clip-chip:last-child {
+      border-right: none;
+    }
+
+    .clip-chips.segmented .clip-chip:hover:not(.active) {
+      background: #1c1c26;
+      color: #ffffff;
+    }
+
+    .clip-chips.segmented .clip-chip.active {
+      background: #772ce8;
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .action-btn.compact {
+      margin-top: 0;
+      height: 28px;
+      padding: 0 8px;
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .record-status-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      color: #f87171;
+    }
+
+    .bitrate-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 4px;
+    }
+
+    .clip-chips.compact-chips {
+      margin-top: 0;
+      gap: 4px;
+    }
+
+    .clip-chips.compact-chips .clip-chip {
+      padding: 4px 0;
+      font-size: 11px;
     }
 
     /* Clip Duration Chips */
@@ -595,7 +874,7 @@
       <div class="brand-dot"></div>
       <div class="title-group">
         <span class="title">Twitch DVR</span>
-        <span class="version-tag">1.11</span>
+        <span class="version-tag">1.19</span>
       </div>
     </div>
     <button id="reload-tab-btn" class="reload-icon-btn" type="button" title="Reload Twitch Tab" aria-label="Reload Twitch Tab">
@@ -626,69 +905,93 @@
   <!-- Tab 1: Recording & Clips Panel -->
   <div class="tab-panel active" id="tab-recordings">
     <div class="settings-list">
-      <!-- Quick Clip Button Toggle -->
-      <div class="toggle-card" id="clip-button-card">
-        <div class="label-group">
-          <span class="setting-label">In-Player Clip Button</span>
-          <span class="setting-desc">Show Clip button in player controls</span>
+      <!-- Compact In-Player Capture Buttons Strip -->
+      <div class="compact-section" id="capture-buttons-card">
+        <div class="section-header-row">
+          <span class="setting-label">In-Player Buttons</span>
+          <span class="section-hint">Show in player bar</span>
         </div>
-        <label class="switch" for="toggle-clip-button">
-          <input type="checkbox" id="toggle-clip-button" checked>
-          <span class="slider"></span>
-        </label>
+        <div class="capture-toggle-row">
+          <label class="capture-toggle-pill" id="clip-button-card" for="toggle-clip-button" title="Show Clip button in player controls. Captures your chosen clip duration ending at your current playhead.">
+            <input type="checkbox" id="toggle-clip-button" checked>
+            <span class="capture-check-box">
+              <svg class="capture-check-icon" width="9" height="7" viewBox="0 0 10 8" fill="none">
+                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>Clip</span>
+          </label>
+
+          <label class="capture-toggle-pill" id="record-button-card" for="toggle-record-button" title="Show REC button in player controls. Records the live broadcast edge from Start until Stop, even while watching behind live.">
+            <input type="checkbox" id="toggle-record-button" checked>
+            <span class="capture-check-box">
+              <svg class="capture-check-icon" width="9" height="7" viewBox="0 0 10 8" fill="none">
+                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>REC</span>
+          </label>
+
+          <label class="capture-toggle-pill" id="full-stream-button-card" for="toggle-full-stream-button" title="Show Full button in player controls. Downloads the entire stream from the beginning (00:00) up to now, auto-split into safe parts on long streams.">
+            <input type="checkbox" id="toggle-full-stream-button">
+            <span class="capture-check-box">
+              <svg class="capture-check-icon" width="9" height="7" viewBox="0 0 10 8" fill="none">
+                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <span>Full VOD</span>
+          </label>
+        </div>
       </div>
 
-      <!-- Quick Clip Duration Selector & Direct Action -->
-      <div class="option-card" id="clip-duration-card">
-        <span class="setting-label">Quick Clip Duration</span>
-        <span class="setting-desc">Length of instant stream clip to capture</span>
-        <div class="clip-chips">
-          <button type="button" class="clip-chip" data-clip-sec="30">30s</button>
-          <button type="button" class="clip-chip" data-clip-sec="60">1m</button>
-          <button type="button" class="clip-chip active" data-clip-sec="120">2m</button>
-          <button type="button" class="clip-chip" data-clip-sec="300">5m</button>
+      <!-- Compact Quick Clip Duration & Action -->
+      <div class="compact-section" id="clip-duration-card">
+        <div class="section-header-row">
+          <span class="setting-label">Quick Clip</span>
+          <span class="section-hint">Capture at playhead</span>
         </div>
-        <button type="button" class="action-btn primary" id="btn-save-clip-now" title="Capture and download clip now">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="7 10 12 15 17 10"/>
-            <line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-          <span id="save-clip-btn-text">Save Last 2m Clip Now</span>
-        </button>
+        <div class="clip-action-row">
+          <div class="clip-chips segmented">
+            <button type="button" class="clip-chip" data-clip-sec="30">30s</button>
+            <button type="button" class="clip-chip" data-clip-sec="60">1m</button>
+            <button type="button" class="clip-chip active" data-clip-sec="120">2m</button>
+            <button type="button" class="clip-chip" data-clip-sec="300">5m</button>
+          </div>
+          <button type="button" class="action-btn primary compact" id="btn-save-clip-now" title="Capture and download clip now">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="7 10 12 15 17 10"/>
+              <line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            <span id="save-clip-btn-text">Save 2m Clip</span>
+          </button>
+        </div>
       </div>
 
-      <!-- Live Record Button Toggle -->
-      <div class="toggle-card" id="record-button-card">
-        <div class="label-group">
-          <span class="setting-label">In-Player Record Button</span>
-          <span class="setting-desc">Show REC button in player controls</span>
+      <!-- Compact Live Session Recording & Fallback Bitrate -->
+      <div class="compact-section" id="record-action-card">
+        <div class="section-header-row">
+          <span class="setting-label">Live Recording</span>
+          <span class="section-hint" id="record-idle-hint">Records live edge</span>
+          <div class="record-status-inline" id="record-status-row" style="display:none;">
+            <span class="record-pulse-dot"></span>
+            <span id="record-timer-text">00:00</span>
+          </div>
         </div>
-        <label class="switch" for="toggle-record-button">
-          <input type="checkbox" id="toggle-record-button" checked>
-          <span class="slider"></span>
-        </label>
-      </div>
-
-      <!-- Manual Live Recording Action -->
-      <div class="option-card" id="record-action-card">
-        <span class="setting-label">Live Session Recording</span>
-        <span class="setting-desc">Record current stream session until stopped</span>
-        <button type="button" class="action-btn" id="btn-toggle-record-now" title="Toggle live stream recording">
+        <button type="button" class="action-btn compact" id="btn-toggle-record-now" title="Start or stop recording the live broadcast edge until stopped (uses lossless Server DVR when available)">
           <span class="record-pulse-dot" style="display:none;" id="popup-rec-dot"></span>
           <span id="record-btn-text">Start Live Recording</span>
         </button>
-        <div class="record-status-row" id="record-status-row" style="display:none;">
-          <span class="record-pulse-dot"></span>
-          <span id="record-timer-text">Recording: 00:00</span>
-        </div>
-        <div style="margin-top: 10px;">
-          <span class="setting-label">Recording Quality</span>
-          <span class="setting-desc">Native 60fps encoding bitrate</span>
-          <div class="clip-chips" id="record-bitrate-chips">
-            <button type="button" class="clip-chip" data-bitrate="5000000">5 Mbps</button>
-            <button type="button" class="clip-chip active" data-bitrate="8500000">8.5 Mbps (High)</button>
-            <button type="button" class="clip-chip" data-bitrate="12000000">12 Mbps (Ultra)</button>
+
+        <div class="bitrate-row">
+          <div class="section-header-row">
+            <span class="setting-label">Fallback Bitrate</span>
+            <span class="section-hint">Unarchived only</span>
+          </div>
+          <div class="clip-chips compact-chips" id="record-bitrate-chips">
+            <button type="button" class="clip-chip" data-bitrate="5000000" title="5 Mbps local fallback bitrate">5 Mbps</button>
+            <button type="button" class="clip-chip active" data-bitrate="8500000" title="8.5 Mbps (High) local fallback bitrate">8.5 Mbps</button>
+            <button type="button" class="clip-chip" data-bitrate="12000000" title="12 Mbps (Ultra) local fallback bitrate">12 Mbps</button>
           </div>
         </div>
       </div>
@@ -699,7 +1002,7 @@
   <div class="tab-panel" id="tab-controls">
     <div class="settings-list">
       <!-- Enable Extension -->
-      <div class="toggle-card" id="main-toggle-card">
+      <div class="toggle-card compact" id="main-toggle-card">
         <div class="label-group">
           <span class="setting-label">Enable Twitch DVR</span>
         </div>
@@ -709,180 +1012,83 @@
         </label>
       </div>
 
-      <!-- Force DVR Without Login -->
-      <div class="toggle-card" id="incognito-mode-card">
+      <!-- Compact 2x2 Core Options Grid -->
+      <div class="compact-toggle-grid">
+        <label class="compact-toggle-tile" id="player-buttons-card" for="toggle-player-buttons" title="Show rewind & forward buttons and live badge in the player bar">
+          <span class="compact-tile-label">Controls Bar</span>
+          <span class="switch compact">
+            <input type="checkbox" id="toggle-player-buttons" checked>
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="compact-toggle-tile" id="speed-button-card" for="toggle-speed-button" title="Show 0.5x-2x playback speed button & popover">
+          <span class="compact-tile-label">Speed Button</span>
+          <span class="switch compact">
+            <input type="checkbox" id="toggle-speed-button" checked>
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="compact-toggle-tile" id="incognito-mode-card" for="toggle-incognito-mode" title="Force DVR when logged out or in incognito/guest mode">
+          <span class="compact-tile-label">Incognito DVR</span>
+          <span class="switch compact">
+            <input type="checkbox" id="toggle-incognito-mode" checked>
+            <span class="slider"></span>
+          </span>
+        </label>
+
+        <label class="compact-toggle-tile" id="home-autoplay-card" for="toggle-prevent-home-autoplay" title="Block frontpage carousel stream from autoplaying">
+          <span class="compact-tile-label">Block Autoplay</span>
+          <span class="switch compact">
+            <input type="checkbox" id="toggle-prevent-home-autoplay">
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+
+      <!-- Continue VOD on Stream End -->
+      <div class="toggle-card compact" id="continue-vod-card" title="Switch to archived VOD at your timestamp if stream ends while rewound">
         <div class="label-group">
-          <span class="setting-label">Force DVR (Incognito)</span>
-          <span class="setting-desc">Enable DVR when logged out or guest</span>
+          <span class="setting-label">Continue VOD on Stream End</span>
+          <span class="setting-desc">Auto-open VOD at timestamp if stream ends</span>
         </div>
-        <label class="switch" for="toggle-incognito-mode">
-          <input type="checkbox" id="toggle-incognito-mode" checked>
+        <label class="switch" for="toggle-continue-vod-on-offline">
+          <input type="checkbox" id="toggle-continue-vod-on-offline" checked>
           <span class="slider"></span>
         </label>
       </div>
 
-      <!-- In-Player Controls Bar -->
-      <div class="toggle-card" id="player-buttons-card">
-        <div class="label-group">
-          <span class="setting-label">In-Player Controls Bar</span>
-          <span class="setting-desc">Rewind & forward buttons, live badge</span>
+      <!-- Unified Quick-Seek Buttons Matrix -->
+      <div class="seek-matrix-card" id="quick-seek-matrix-card">
+        <div class="seek-matrix-header">
+          <span class="setting-label">Quick-Seek Buttons</span>
+          <span class="seek-matrix-hint">Shown in player bar</span>
         </div>
-        <label class="switch" for="toggle-player-buttons">
-          <input type="checkbox" id="toggle-player-buttons" checked>
-          <span class="slider"></span>
-        </label>
-      </div>
 
-      <!-- Playback Speed Button -->
-      <div class="toggle-card" id="speed-button-card">
-        <div class="label-group">
-          <span class="setting-label">Playback Speed Button</span>
-          <span class="setting-desc">Show 1x-2x speed button & popover</span>
+        <div class="seek-strip-row" id="rewind-buttons-card">
+          <span class="seek-row-label">Rewind</span>
+          <div class="seek-strip">
+            <label class="seek-pill" for="rewind-btn-30s" title="Rewind 30 seconds"><input type="checkbox" id="rewind-btn-30s" data-step="30s"><span>30s</span></label>
+            <label class="seek-pill" for="rewind-btn-1m" title="Rewind 1 minute"><input type="checkbox" id="rewind-btn-1m" data-step="1m" checked><span>1m</span></label>
+            <label class="seek-pill" for="rewind-btn-3m" title="Rewind 3 minutes"><input type="checkbox" id="rewind-btn-3m" data-step="3m"><span>3m</span></label>
+            <label class="seek-pill" for="rewind-btn-5m" title="Rewind 5 minutes"><input type="checkbox" id="rewind-btn-5m" data-step="5m" checked><span>5m</span></label>
+            <label class="seek-pill" for="rewind-btn-10m" title="Rewind 10 minutes"><input type="checkbox" id="rewind-btn-10m" data-step="10m"><span>10m</span></label>
+            <label class="seek-pill" for="rewind-btn-30m" title="Rewind 30 minutes"><input type="checkbox" id="rewind-btn-30m" data-step="30m"><span>30m</span></label>
+          </div>
         </div>
-        <label class="switch" for="toggle-speed-button">
-          <input type="checkbox" id="toggle-speed-button" checked>
-          <span class="slider"></span>
-        </label>
-      </div>
 
-      <!-- In-Player Rewind Buttons Checkbox Group -->
-      <div class="option-card" id="rewind-buttons-card">
-        <div class="label-group">
-          <span class="setting-label">In-Player Rewind Buttons</span>
-          <span class="setting-desc">Select rewind buttons to display in player controls</span>
+        <div class="seek-strip-row" id="forward-buttons-card">
+          <span class="seek-row-label">Forward</span>
+          <div class="seek-strip">
+            <label class="seek-pill" for="fwd-btn-30s" title="Forward 30 seconds"><input type="checkbox" id="fwd-btn-30s" data-step="30s"><span>30s</span></label>
+            <label class="seek-pill" for="fwd-btn-1m" title="Forward 1 minute"><input type="checkbox" id="fwd-btn-1m" data-step="1m" checked><span>1m</span></label>
+            <label class="seek-pill" for="fwd-btn-3m" title="Forward 3 minutes"><input type="checkbox" id="fwd-btn-3m" data-step="3m"><span>3m</span></label>
+            <label class="seek-pill" for="fwd-btn-5m" title="Forward 5 minutes"><input type="checkbox" id="fwd-btn-5m" data-step="5m" checked><span>5m</span></label>
+            <label class="seek-pill" for="fwd-btn-10m" title="Forward 10 minutes"><input type="checkbox" id="fwd-btn-10m" data-step="10m"><span>10m</span></label>
+            <label class="seek-pill" for="fwd-btn-30m" title="Forward 30 minutes"><input type="checkbox" id="fwd-btn-30m" data-step="30m"><span>30m</span></label>
+          </div>
         </div>
-        <div class="rewind-grid">
-          <label class="rewind-item" for="rewind-btn-30s">
-            <input type="checkbox" id="rewind-btn-30s" data-step="30s">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">30 sec</span>
-          </label>
-          <label class="rewind-item" for="rewind-btn-1m">
-            <input type="checkbox" id="rewind-btn-1m" data-step="1m" checked>
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">1 min</span>
-          </label>
-          <label class="rewind-item" for="rewind-btn-3m">
-            <input type="checkbox" id="rewind-btn-3m" data-step="3m">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">3 min</span>
-          </label>
-          <label class="rewind-item" for="rewind-btn-5m">
-            <input type="checkbox" id="rewind-btn-5m" data-step="5m" checked>
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">5 min</span>
-          </label>
-          <label class="rewind-item" for="rewind-btn-10m">
-            <input type="checkbox" id="rewind-btn-10m" data-step="10m">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">10 min</span>
-          </label>
-          <label class="rewind-item" for="rewind-btn-30m">
-            <input type="checkbox" id="rewind-btn-30m" data-step="30m">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">30 min</span>
-          </label>
-        </div>
-      </div>
-
-      <!-- In-Player Forward Buttons Checkbox Group -->
-      <div class="option-card" id="forward-buttons-card">
-        <div class="label-group">
-          <span class="setting-label">In-Player Forward Buttons</span>
-          <span class="setting-desc">Select forward buttons to display in player controls</span>
-        </div>
-        <div class="rewind-grid">
-          <label class="rewind-item" for="fwd-btn-30s">
-            <input type="checkbox" id="fwd-btn-30s" data-step="30s">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">30 sec</span>
-          </label>
-          <label class="rewind-item" for="fwd-btn-1m">
-            <input type="checkbox" id="fwd-btn-1m" data-step="1m" checked>
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">1 min</span>
-          </label>
-          <label class="rewind-item" for="fwd-btn-3m">
-            <input type="checkbox" id="fwd-btn-3m" data-step="3m">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">3 min</span>
-          </label>
-          <label class="rewind-item" for="fwd-btn-5m">
-            <input type="checkbox" id="fwd-btn-5m" data-step="5m" checked>
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">5 min</span>
-          </label>
-          <label class="rewind-item" for="fwd-btn-10m">
-            <input type="checkbox" id="fwd-btn-10m" data-step="10m">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">10 min</span>
-          </label>
-          <label class="rewind-item" for="fwd-btn-30m">
-            <input type="checkbox" id="fwd-btn-30m" data-step="30m">
-            <span class="rewind-checkbox-box">
-              <svg class="rewind-check-icon" width="10" height="8" viewBox="0 0 10 8" fill="none">
-                <path d="M1 4L3.8 6.8L9 1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="rewind-name">30 min</span>
-          </label>
-        </div>
-      </div>
-
-      <!-- Prevent Home Autoplay -->
-      <div class="toggle-card" id="home-autoplay-card">
-        <div class="label-group">
-          <span class="setting-label">Prevent Home Autoplay</span>
-          <span class="setting-desc">Block frontpage carousel stream</span>
-        </div>
-        <label class="switch" for="toggle-prevent-home-autoplay">
-          <input type="checkbox" id="toggle-prevent-home-autoplay">
-          <span class="slider"></span>
-        </label>
       </div>
     </div>
   </div>

@@ -201,6 +201,57 @@
   animation: tdvr-pulse 1s infinite alternate;
 }
 
+/* Full Stream Download Button */
+.tdvr-full-btn {
+  background: rgba(24, 24, 27, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #efeff1;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.tdvr-full-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.tdvr-full-btn:active {
+  transform: scale(0.95);
+}
+
+.tdvr-full-btn svg {
+  color: #adadb8;
+  transition: color 0.15s ease;
+}
+
+.tdvr-full-btn:hover svg {
+  color: #ffffff;
+}
+
+.tdvr-full-btn.downloading {
+  background: rgba(119, 44, 232, 0.28);
+  border-color: rgba(145, 70, 255, 0.65);
+  color: #ffffff;
+}
+
+.tdvr-full-btn.downloading svg {
+  color: #bf94ff;
+}
+
 @keyframes tdvr-pulse {
   from { opacity: 1; transform: scale(1); }
   to { opacity: 0.3; transform: scale(0.8); }
@@ -432,4 +483,62 @@
 .twitch-dvr-hud.visible {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+/* -------------------------------------------------------------
+   6. Offline VOD Continuation Banner
+   ------------------------------------------------------------- */
+.tdvr-vod-continue-banner {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(20, 20, 26, 0.96);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+  border-radius: 6px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 99999;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  color: #efeff1;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.tdvr-vod-continue-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tdvr-vod-continue-btn {
+  border-radius: 4px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: #dedee3;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.tdvr-vod-continue-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.tdvr-vod-continue-btn.primary {
+  background: #772ce8;
+  border-color: #9146ff;
+  color: #ffffff;
+}
+
+.tdvr-vod-continue-btn.primary:hover {
+  background: #5c16c5;
 }

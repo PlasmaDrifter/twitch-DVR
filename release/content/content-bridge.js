@@ -1,9 +1,19 @@
 // content-bridge.js (ISOLATED world)
-// Bridges chrome.storage to the MAIN world (gql-hook.js) and captures live status
+// Bridges chrome.storage to the MAIN world (gql-hook.js) and tracks per-tab live status
 (function () {
   const KEY_ENABLED = "twitch_rewind_enabled";
   const KEY_ENABLE_IN_INCOGNITO_MODE = "twitch_rewind_enable_in_incognito_mode";
   const KEY_PREVENT_HOME_AUTOPLAY = "twitch_rewind_prevent_home_autoplay";
+
+  const targetOrigin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
+
+  let latestTabStatus = {
+    channel: "",
+    vodId: null,
+    vodCreatedAt: null,
+    hasDvr: false,
+    updatedAt: 0,
+  };
 
   function syncConfig(res) {
     const isEnabled = res.enabled !== false;
@@ -29,7 +39,7 @@
         workWithoutLogin: enableInIncognitoMode,
         preventHomeAutoplay: preventHomeAutoplay,
       },
-      "*"
+      targetOrigin
     );
   }
 
@@ -43,7 +53,7 @@
     syncConfig
   );
 
-  // 2. Listen ONLY for actual config changes (Strictly ignore streamStatus to prevent storage loops)
+  // 2. Listen ONLY for actual config changes
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (!changes.enabled && !changes.enableInIncognitoMode && !changes.preventHomeAutoplay) {
@@ -56,28 +66,44 @@
     );
   });
 
-  // 3. Listen for status broadcast from MAIN world only when status actually changes
-  let lastSavedChannel = null;
-  let lastSavedVodId = null;
-
+  // 3. Track per-tab status from MAIN world without writing global storage
   window.addEventListener("TWITCH_REWIND_STATUS_UPDATE", (e) => {
     if (!e.detail || typeof e.detail !== "object") return;
     const ch = e.detail.channel || "";
     const vId = e.detail.vodId || null;
+    const createdAt = e.detail.vodCreatedAt || null;
 
-    if (ch === lastSavedChannel && vId === lastSavedVodId) return;
-    lastSavedChannel = ch;
-    lastSavedVodId = vId;
+    if (
+      ch === latestTabStatus.channel &&
+      vId === latestTabStatus.vodId &&
+      createdAt === latestTabStatus.vodCreatedAt
+    ) {
+      return;
+    }
 
-    chrome.storage.local.set({
-      streamStatus: {
-        channel: ch,
-        vodId: vId,
-        hasDvr: Boolean(e.detail.hasDvr),
-        updatedAt: Date.now(),
-      },
-    });
+    latestTabStatus = {
+      channel: ch,
+      vodId: vId,
+      vodCreatedAt: createdAt,
+      hasDvr: Boolean(e.detail.hasDvr),
+      updatedAt: Date.now(),
+    };
+
+    try {
+      const p = chrome.runtime.sendMessage({
+        type: "TDVR_STREAM_STATUS",
+        status: latestTabStatus,
+      });
+      if (p && typeof p.catch === "function") p.catch(() => { });
+    } catch (err) { }
   });
 
-  window.postMessage({ type: "TWITCH_REWIND_REQUEST_STATUS" }, "*");
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg?.type === "TDVR_GET_TAB_STATUS") {
+      sendResponse({ status: latestTabStatus });
+      return true;
+    }
+  });
+
+  window.postMessage({ type: "TWITCH_REWIND_REQUEST_STATUS" }, targetOrigin);
 })();

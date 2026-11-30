@@ -1,6 +1,7 @@
 (function () {
   const LOG_PREFIX = "[Twitch DVR]";
   const origFetch = window.fetch.bind(window);
+  const targetOrigin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
 
   function requestUrl(input) {
     if (typeof input === "string") return input;
@@ -15,11 +16,34 @@
     "DVRAvailabilityQuery",
   ];
 
+  const RESERVED_PATHS = new Set([
+    "directory",
+    "videos",
+    "p",
+    "settings",
+    "friends",
+    "subscriptions",
+    "inventory",
+    "wallet",
+    "messages",
+    "u",
+    "search",
+    "downloads",
+    "jobs",
+    "turbo",
+    "bits",
+    "drops",
+    "store",
+  ]);
+
+  const NON_LIVE_SUBPATHS = new Set(["videos", "clip", "clips"]);
+
   const keysToForceEnable = new Set(["hasActiveTurbo"]);
 
   let isExtensionEnabled = true;
   let enableInIncognitoMode = true;
   let preventHomeAutoplay = false;
+  let isLoggedInUser = null;
 
   try {
     isExtensionEnabled = localStorage.getItem("twitch_rewind_enabled") !== "false";
@@ -27,33 +51,47 @@
     preventHomeAutoplay = localStorage.getItem("twitch_rewind_prevent_home_autoplay") === "true";
   } catch (e) { }
 
+  function isUserLoggedIn() {
+    if (isLoggedInUser !== null) return isLoggedInUser;
+    try {
+      return document.cookie.includes("twilight-user=");
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function shouldForceDvr() {
+    return isExtensionEnabled && (enableInIncognitoMode || isUserLoggedIn());
+  }
+
   function getChannelFromUrl() {
     const parts = window.location.pathname.split("/").filter(Boolean);
     if (!parts.length) return "";
     const first = parts[0].toLowerCase();
-    const reserved = ["directory", "videos", "p", "settings", "friends", "subscriptions", "inventory", "wallet", "messages"];
-    if (reserved.includes(first)) return "";
+    if (RESERVED_PATHS.has(first)) return "";
+    if (parts[1] && NON_LIVE_SUBPATHS.has(parts[1].toLowerCase())) return "";
     return first;
   }
 
   let currentChannel = getChannelFromUrl();
-
   let activeVodFetchPromise = null;
+  let vodLookupController = null;
 
   /**
    * Proactively queries Twitch GraphQL for the channel's active recording VOD.
-   * This ensures globalThis.vodID is populated before Twitch's player checks
-   * DVRAvailabilityQuery or content.dvrVideoID, guaranteeing native seekbar activation.
+   * Ensures globalThis.vodID is populated before Twitch's player checks
+   * DVRAvailabilityQuery or content.dvrVideoID.
    *
    * @param {string} channel - Channel login name
+   * @param {AbortController} controller - Cancellation controller for SPA navigation
    * @returns {Promise<string|null>} VOD ID if active recording exists
    */
-  async function fetchVodForChannel(channel) {
-    if (!channel) return null;
+  async function fetchVodForChannel(channel, controller) {
+    if (!channel || !isExtensionEnabled) return null;
     let timeoutId = null;
+    const onAbort = () => controller.abort();
     try {
-      const controller = new AbortController();
-      timeoutId = setTimeout(() => controller.abort(), 6000);
+      timeoutId = setTimeout(onAbort, 6000);
 
       const res = await origFetch("https://gql.twitch.tv/gql", {
         method: "POST",
@@ -68,9 +106,14 @@
         }),
       });
       clearTimeout(timeoutId);
+      timeoutId = null;
 
+      if (controller.signal.aborted || channel !== currentChannel) return null;
       if (!res.ok) return null;
+
       const data = await res.json();
+      if (controller.signal.aborted || channel !== currentChannel) return null;
+
       const liveArchive = data?.data?.user?.stream?.archiveVideo;
       const edges = data?.data?.user?.videos?.edges;
       let targetNode = null;
@@ -97,13 +140,27 @@
       }
     } catch (e) {
       if (timeoutId) clearTimeout(timeoutId);
+    } finally {
+      if (vodLookupController === controller) {
+        vodLookupController = null;
+      }
     }
     return null;
   }
 
   function startVodLookup(channel) {
-    if (!channel) return;
-    activeVodFetchPromise = fetchVodForChannel(channel);
+    if (!channel || !isExtensionEnabled) return;
+    if (vodLookupController) {
+      vodLookupController.abort();
+    }
+    const controller = new AbortController();
+    vodLookupController = controller;
+    const promise = fetchVodForChannel(channel, controller).finally(() => {
+      if (activeVodFetchPromise === promise) {
+        activeVodFetchPromise = null;
+      }
+    });
+    activeVodFetchPromise = promise;
   }
 
   function broadcastStatus() {
@@ -115,7 +172,7 @@
     window.dispatchEvent(
       new CustomEvent("TWITCH_REWIND_STATUS_UPDATE", {
         detail: {
-          channel: currentChannel || getChannelFromUrl(),
+          channel: currentChannel,
           vodId: globalThis.vodID || null,
           vodCreatedAt: globalThis.vodCreatedAt || null,
           hasDvr: Boolean(globalThis.vodID),
@@ -127,16 +184,23 @@
 
   function handleUrlChange() {
     const newChannel = getChannelFromUrl();
-    if (newChannel && newChannel !== currentChannel) {
+    if (newChannel !== currentChannel) {
       currentChannel = newChannel;
       globalThis.vodID = null;
       globalThis.vodCreatedAt = null;
+      if (vodLookupController) {
+        vodLookupController.abort();
+        vodLookupController = null;
+      }
+      activeVodFetchPromise = null;
       try {
         delete document.documentElement.dataset.twitchDvrCreatedAt;
         delete document.documentElement.dataset.twitchDvrVodId;
       } catch (e) { }
       broadcastStatus();
-      startVodLookup(newChannel);
+      if (newChannel && isExtensionEnabled) {
+        startVodLookup(newChannel);
+      }
     }
   }
 
@@ -158,21 +222,30 @@
   } catch (e) { }
 
   if (currentChannel) {
-    startVodLookup(currentChannel);
+    broadcastStatus();
+    if (isExtensionEnabled) {
+      startVodLookup(currentChannel);
+    }
   }
 
   window.addEventListener("message", (event) => {
-    if (event.source === window && event.data?.type === "TWITCH_REWIND_CONFIG") {
+    if (event.source !== window || !event.data) return;
+    if (event.data.type === "TWITCH_REWIND_CONFIG") {
+      const wasEnabled = isExtensionEnabled;
       if (typeof event.data.enabled === "boolean") isExtensionEnabled = event.data.enabled;
       if (typeof event.data.enableInIncognitoMode === "boolean") enableInIncognitoMode = event.data.enableInIncognitoMode;
       if (typeof event.data.preventHomeAutoplay === "boolean") preventHomeAutoplay = event.data.preventHomeAutoplay;
-    } else if (event.source === window && event.data?.type === "TWITCH_REWIND_REQUEST_STATUS") {
+
+      if (!wasEnabled && isExtensionEnabled && currentChannel && !globalThis.vodID && !activeVodFetchPromise) {
+        startVodLookup(currentChannel);
+      }
+    } else if (event.data.type === "TWITCH_REWIND_REQUEST_STATUS") {
       broadcastStatus();
     }
   });
 
   // -------------------------------------------------------------
-  // Prevent Video Autoplay on Twitch Homepage (Fixed)
+  // Prevent Video Autoplay on Twitch Homepage
   // -------------------------------------------------------------
   function isTwitchHomepage() {
     const p = window.location.pathname;
@@ -247,17 +320,11 @@
   // -------------------------------------------------------------
   // Webpack Hooks for DVR Injection
   // -------------------------------------------------------------
-  const DVR_HOOK_TAG = Symbol("twitch_rewind_dvr_checked");
   const dvrCallbackCache = new WeakMap();
   const reactProxyCache = new WeakMap();
 
   function checkAndWrapDvrCallback(cb) {
     if (typeof cb !== "function") return cb;
-    try {
-      const cached = cb[DVR_HOOK_TAG];
-      if (cached !== undefined) return cached || cb;
-    } catch (e) { }
-
     const mapCached = dvrCallbackCache.get(cb);
     if (mapCached !== undefined) return mapCached || cb;
 
@@ -277,12 +344,9 @@
         }
         return content;
       };
-      try { resultCb[DVR_HOOK_TAG] = resultCb; } catch (e) { }
       dvrCallbackCache.set(resultCb, resultCb);
-      try { cb[DVR_HOOK_TAG] = resultCb; } catch (e) { }
       dvrCallbackCache.set(cb, resultCb);
     } else {
-      try { cb[DVR_HOOK_TAG] = false; } catch (e) { }
       dvrCallbackCache.set(cb, false);
     }
     return resultCb;
@@ -326,7 +390,7 @@
 
       Object.defineProperty(obj, "dvrVideoID", {
         get() {
-          if (!isExtensionEnabled || !enableInIncognitoMode) return undefined;
+          if (!shouldForceDvr()) return undefined;
           return globalThis.vodID || undefined;
         },
         set(val) {
@@ -347,7 +411,7 @@
 
   function patchModulesForDvr(modules) {
     if (!modules || typeof modules !== "object") return;
-    if (!isExtensionEnabled || !enableInIncognitoMode) return;
+    if (!isExtensionEnabled) return;
 
     for (const moduleId in modules) {
       if (!Object.prototype.hasOwnProperty.call(modules, moduleId)) continue;
@@ -396,7 +460,7 @@
           }
           return res;
         };
-      } else {
+      } else if (fnStr.includes("useCallback")) {
         modules[moduleId] = function (module, exports, require) {
           const wrappedRequire = new Proxy(require, {
             apply(target, thisArg, argArray) {
@@ -481,14 +545,13 @@
   function shouldModifyRequest(args) {
     if (!isExtensionEnabled) return false;
     try {
-      const input = args[0];
-      const body = args[1]?.body || "";
-      const href = requestUrl(input);
+      const body = args[1]?.body;
+      if (typeof body !== "string" || body.length === 0) return false;
+      const href = requestUrl(args[0]);
+      if (!href.includes("/gql")) return false;
+      if (!GQL_QUERIES_TO_MODIFY.some((q) => body.includes(q))) return false;
       const u = new URL(href, location.href);
-      return (
-        u.pathname.includes("/gql") &&
-        GQL_QUERIES_TO_MODIFY.some((q) => body.includes(q))
-      );
+      return u.pathname.includes("/gql");
     } catch {
       return false;
     }
@@ -498,12 +561,18 @@
   window.fetch = async function (...args) {
     const shouldMod = shouldModifyRequest(args);
     if (shouldMod && !globalThis.vodID && activeVodFetchPromise) {
+      let timerId = null;
       try {
         await Promise.race([
           activeVodFetchPromise,
-          new Promise((resolve) => setTimeout(resolve, 800)),
+          new Promise((resolve) => {
+            timerId = setTimeout(resolve, 800);
+          }),
         ]);
-      } catch (e) { }
+      } catch (e) {
+      } finally {
+        if (timerId) clearTimeout(timerId);
+      }
     }
 
     const response = await origFetch(...args);
@@ -514,16 +583,22 @@
     let parsed;
     try {
       parsed = JSON.parse(text, (_, val) => {
-        if (val?.__typename === "VideoConnection") {
-          const edge = val?.edges?.[0]?.node;
-          const newId = edge?.status === "RECORDING" ? edge.id : null;
-          if (newId) {
-            vodChanged = globalThis.vodID !== newId;
-            globalThis.vodID = newId;
-            if (edge?.createdAt) {
-              globalThis.vodCreatedAt = edge.createdAt;
+        if (val && typeof val === "object" && "currentUser" in val && !Array.isArray(val)) {
+          if (val.currentUser === null) isLoggedInUser = false;
+          else if (typeof val.currentUser === "object") isLoggedInUser = true;
+        }
+        if (val?.__typename === "VideoConnection" && Array.isArray(val.edges)) {
+          const recordingNode = val.edges.find((e) => e?.node?.status === "RECORDING")?.node;
+          if (recordingNode?.id && currentChannel) {
+            vodChanged = globalThis.vodID !== recordingNode.id;
+            globalThis.vodID = recordingNode.id;
+            try {
+              document.documentElement.dataset.twitchDvrVodId = recordingNode.id;
+            } catch (e) { }
+            if (recordingNode.createdAt) {
+              globalThis.vodCreatedAt = recordingNode.createdAt;
               try {
-                document.documentElement.dataset.twitchDvrCreatedAt = edge.createdAt;
+                document.documentElement.dataset.twitchDvrCreatedAt = recordingNode.createdAt;
               } catch (e) { }
             }
           }
@@ -542,6 +617,14 @@
       broadcastStatus();
     }
 
+    if (!shouldForceDvr()) {
+      return new Response(text, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    }
+
     const body = JSON.stringify(parsed, (key, val) =>
       keysToForceEnable.has(key)
         ? true
@@ -552,6 +635,8 @@
 
     const headers = new Headers(response.headers);
     headers.set("Content-Type", "application/json; charset=utf-8");
+    headers.delete("Content-Length");
+    headers.delete("Content-Encoding");
 
     return new Response(body, {
       status: response.status,
@@ -563,84 +648,197 @@
   // -------------------------------------------------------------
   // CORS-Compliant Server DVR Clip Downloader (runs in MAIN world)
   // -------------------------------------------------------------
+  let activeClipDownload = false;
+  let clipAbortController = null;
+
+  async function fetchSegmentWithRetry(url, attempts = 3, timeoutMs = 15000, externalSignal = null) {
+    let lastErr = null;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (externalSignal?.aborted) {
+        throw new DOMException("Download cancelled", "AbortError");
+      }
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await origFetch(url, {
+          mode: "cors",
+          credentials: "omit",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.arrayBuffer();
+      } catch (err) {
+        lastErr = err;
+        if (externalSignal?.aborted) {
+          throw new DOMException("Download cancelled", "AbortError");
+        }
+        if (attempt < attempts - 1) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      } finally {
+        clearTimeout(timer);
+        if (externalSignal) {
+          externalSignal.removeEventListener("abort", onExternalAbort);
+        }
+      }
+    }
+    throw new Error(`Segment fetch error: ${lastErr?.message || "timeout"}`);
+  }
+
+  function resolveHttpsUrls(baseUrl, segmentFiles, segmentUrls) {
+    let urls = [];
+    if (Array.isArray(segmentFiles) && baseUrl) {
+      urls = segmentFiles.map((file) => new URL(file, baseUrl).href);
+    } else if (Array.isArray(segmentUrls)) {
+      urls = segmentUrls;
+    }
+    return urls.filter((u) => typeof u === "string" && u.startsWith("https://"));
+  }
+
+  function buildPartFilename(baseFilename, partIndex, totalParts, fallbackName) {
+    const name = baseFilename || fallbackName;
+    if (totalParts <= 1) return name;
+    const dotIdx = name.lastIndexOf(".");
+    const suffix = `_Part${partIndex + 1}of${totalParts}`;
+    if (dotIdx > 0) {
+      return `${name.slice(0, dotIdx)}${suffix}${name.slice(dotIdx)}`;
+    }
+    return `${name}${suffix}`;
+  }
+
   async function handleServerClipDownload(clipData) {
-    const { segmentUrls, initMapUrl, filename, mimeType, actualDuration, isRecording } = clipData || {};
-    if (!Array.isArray(segmentUrls) || segmentUrls.length === 0) {
-      window.postMessage({ type: "TDVR_CLIP_ERROR", error: "No segments found in clip metadata" }, "*");
+    if (activeClipDownload) {
+      window.postMessage({ type: "TDVR_CLIP_ERROR", error: "A clip download is already in progress" }, targetOrigin);
       return;
     }
 
+    const { baseUrl, initMapUrl, filename, mimeType, actualDuration, isRecording, fromStart } = clipData || {};
+    const rawParts = (Array.isArray(clipData?.parts) && clipData.parts.length > 0)
+      ? clipData.parts
+      : [{ segmentFiles: clipData?.segmentFiles, segmentUrls: clipData?.segmentUrls, initMapUrl }];
+
+    const resolvedParts = rawParts
+      .map((part) => ({
+        urls: resolveHttpsUrls(baseUrl, part.segmentFiles, part.segmentUrls),
+        initMapUrl: part.initMapUrl || initMapUrl || null,
+      }))
+      .filter((part) => part.urls.length > 0);
+
+    if (resolvedParts.length === 0) {
+      window.postMessage({ type: "TDVR_CLIP_ERROR", error: "No segments found in clip metadata" }, targetOrigin);
+      return;
+    }
+
+    activeClipDownload = true;
+    clipAbortController = new AbortController();
+    const signal = clipAbortController.signal;
+    const totalParts = resolvedParts.length;
     const durLabel = actualDuration >= 60 ? `${Math.round(actualDuration / 60)}m` : `${actualDuration}s`;
-    const totalSegments = segmentUrls.length;
-    const buffers = [];
+    const defaultName = fromStart
+      ? `TwitchDVR_Full_${durLabel}.mp4`
+      : (isRecording ? `TwitchDVR_Recording_${durLabel}.mp4` : `TwitchDVR_Clip_${durLabel}.mp4`);
+    const initCache = new Map();
 
     try {
-      if (initMapUrl) {
-        try {
-          const initRes = await origFetch(initMapUrl, { mode: "cors", credentials: "omit" });
-          if (initRes.ok) {
-            buffers.push(await initRes.arrayBuffer());
+      for (let partIdx = 0; partIdx < totalParts; partIdx++) {
+        if (signal.aborted) {
+          throw new DOMException("Download cancelled", "AbortError");
+        }
+
+        const part = resolvedParts[partIdx];
+        let initBuffer = null;
+        if (part.initMapUrl) {
+          if (typeof part.initMapUrl !== "string" || !part.initMapUrl.startsWith("https://")) {
+            throw new Error("Invalid init segment URL");
           }
-        } catch (e) {
-          console.warn(LOG_PREFIX, "Failed to fetch initMapUrl:", e);
+          if (initCache.has(part.initMapUrl)) {
+            initBuffer = initCache.get(part.initMapUrl);
+          } else {
+            initBuffer = await fetchSegmentWithRetry(part.initMapUrl, 3, 15000, signal);
+            initCache.set(part.initMapUrl, initBuffer);
+          }
+        }
+
+        const totalSegments = part.urls.length;
+        const buffers = new Array(totalSegments);
+        let nextIdx = 0;
+        let completed = 0;
+        let lastReportedPct = -1;
+        const concurrency = Math.min(6, totalSegments);
+
+        async function worker() {
+          while (nextIdx < totalSegments) {
+            if (signal.aborted) {
+              throw new DOMException("Download cancelled", "AbortError");
+            }
+            const idx = nextIdx++;
+            buffers[idx] = await fetchSegmentWithRetry(part.urls[idx], 3, 15000, signal);
+            completed++;
+            const pct = Math.round((completed / totalSegments) * 100);
+            if (pct !== lastReportedPct) {
+              lastReportedPct = pct;
+              window.postMessage({
+                type: "TDVR_CLIP_PROGRESS",
+                percent: pct,
+                partIndex: partIdx + 1,
+                totalParts,
+                isRecording: Boolean(isRecording),
+                fromStart: Boolean(fromStart),
+              }, targetOrigin);
+            }
+          }
+        }
+
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+        const blobParts = initBuffer ? [initBuffer, ...buffers] : buffers;
+        const blob = new Blob(blobParts, { type: mimeType || "video/mp4" });
+        buffers.length = 0;
+
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = buildPartFilename(filename, partIdx, totalParts, defaultName);
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          a.remove();
+          URL.revokeObjectURL(blobUrl);
+        }, 15000);
+
+        if (partIdx < totalParts - 1) {
+          await new Promise((r) => setTimeout(r, 1200));
         }
       }
 
-      const batchSize = 5;
-      for (let i = 0; i < totalSegments; i += batchSize) {
-        const batch = segmentUrls.slice(i, i + batchSize);
-        const percent = Math.round((i / totalSegments) * 100);
-        window.postMessage({ type: "TDVR_CLIP_PROGRESS", percent, isRecording: Boolean(isRecording) }, "*");
-
-        const downloaded = await Promise.all(
-          batch.map(async (url) => {
-            let lastErr = null;
-            for (let attempt = 0; attempt < 3; attempt++) {
-              try {
-                const sRes = await origFetch(url, { mode: "cors", credentials: "omit" });
-                if (!sRes.ok) throw new Error(`HTTP ${sRes.status}`);
-                return await sRes.arrayBuffer();
-              } catch (err) {
-                lastErr = err;
-                await new Promise((r) => setTimeout(r, 400));
-              }
-            }
-            throw new Error(`Segment fetch error: ${lastErr?.message || "timeout"}`);
-          })
-        );
-        for (const b of downloaded) buffers.push(b);
-      }
-
-      window.postMessage({ type: "TDVR_CLIP_PROGRESS", percent: 100, isRecording: Boolean(isRecording) }, "*");
-
-      const blob = new Blob(buffers, { type: mimeType || "video/mp4" });
-      const blobUrl = URL.createObjectURL(blob);
-
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      const defaultName = isRecording ? `TwitchDVR_Recording_${durLabel}.mp4` : `TwitchDVR_Clip_${durLabel}.mp4`;
-      a.download = filename || defaultName;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => {
-        a.remove();
-        URL.revokeObjectURL(blobUrl);
-      }, 30000);
-
       window.postMessage({
         type: "TDVR_CLIP_COMPLETE",
-        filename: a.download,
+        filename: filename || defaultName,
         actualDuration,
+        totalParts,
         isRewound: Boolean(clipData?.isRewound),
         targetEndTime: clipData?.targetEndTime || null,
         isRecording: Boolean(isRecording),
-      }, "*");
+        fromStart: Boolean(fromStart),
+      }, targetOrigin);
     } catch (err) {
-      console.error(LOG_PREFIX, "Server segment download error:", err);
+      const cancelled = Boolean(signal.aborted);
+      if (!cancelled) {
+        console.error(LOG_PREFIX, "Server segment download error:", err);
+      }
       window.postMessage({
         type: "TDVR_CLIP_ERROR",
-        error: err?.message || String(err),
-      }, "*");
+        error: cancelled ? "Download cancelled" : (err?.message || String(err)),
+        cancelled,
+        fromStart: Boolean(fromStart),
+      }, targetOrigin);
+    } finally {
+      activeClipDownload = false;
+      clipAbortController = null;
     }
   }
 
@@ -648,6 +846,10 @@
     if (e.source !== window || !e.data) return;
     if (e.data.type === "TDVR_DOWNLOAD_SERVER_CLIP") {
       handleServerClipDownload(e.data.clipData);
+    } else if (e.data.type === "TDVR_CANCEL_SERVER_CLIP") {
+      if (clipAbortController) {
+        clipAbortController.abort();
+      }
     }
   });
 })();
