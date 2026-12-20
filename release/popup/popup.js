@@ -186,11 +186,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
+  function formatDurationLabel(sec) {
+    return sec >= 60 ? `${Math.round(sec / 60)}m` : `${sec}s`;
+  }
+
   function setSelectedClipDuration(sec) {
     clipChips.forEach((chip) => {
       chip.classList.toggle("active", parseInt(chip.dataset.clipSec, 10) === sec);
     });
-    const label = sec >= 60 ? `${Math.round(sec / 60)}m` : `${sec}s`;
+    const label = formatDurationLabel(sec);
     if (saveClipBtnText) {
       saveClipBtnText.textContent = `Save ${label} Clip`;
     }
@@ -277,12 +281,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   toggle.checked = res.enabled !== false;
-  toggleIncognitoMode.checked =
-    res.enableInIncognitoMode !== undefined
-      ? res.enableInIncognitoMode
-      : res.workWithoutLogin !== undefined
-        ? res.workWithoutLogin === true
-        : true;
+  toggleIncognitoMode.checked = res.enableInIncognitoMode !== false;
   togglePlayerButtons.checked = res.enablePlayerButtons !== false;
   toggleSpeedButton.checked = res.enableSpeedButton !== false;
   toggleClipButton.checked = res.enableClipButton !== false;
@@ -392,7 +391,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     } catch (e) {
     } finally {
-      btnSaveClipNow.disabled = !toggle.checked;
+      btnSaveClipNow.disabled = !toggle.checked || !activeTwitchTabId;
       setSelectedClipDuration(currentClipSec);
     }
   });
@@ -442,7 +441,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // 4. Reload Button Handler
-  function createReloadSvg(className, d, stroke = "currentColor", strokeWidth = "2.3") {
+  function createIconSvg(tag, attrs, className = "", stroke = "currentColor", strokeWidth = "2.3") {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     if (className) svg.setAttribute("class", className);
     svg.setAttribute("width", "14");
@@ -453,43 +452,30 @@ document.addEventListener("DOMContentLoaded", async () => {
     svg.setAttribute("stroke-width", strokeWidth);
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", d);
-    svg.appendChild(path);
+    const shape = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      shape.setAttribute(k, v);
+    }
+    svg.appendChild(shape);
     return svg;
   }
 
   function doReload(tabId) {
+    const reloadPath = { d: "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" };
     chrome.tabs.reload(tabId);
     clearNeedsReload();
 
     reloadBtn.disabled = true;
     reloadBtn.textContent = "";
-    reloadBtn.appendChild(
-      createReloadSvg("spin-icon", "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67", "currentColor", "2.5")
-    );
+    reloadBtn.appendChild(createIconSvg("path", reloadPath, "spin-icon", "currentColor", "2.5"));
 
     setTimeout(() => {
       reloadBtn.textContent = "";
-      const checkSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      checkSvg.setAttribute("width", "14");
-      checkSvg.setAttribute("height", "14");
-      checkSvg.setAttribute("viewBox", "0 0 24 24");
-      checkSvg.setAttribute("fill", "none");
-      checkSvg.setAttribute("stroke", "#10b981");
-      checkSvg.setAttribute("stroke-width", "2.5");
-      checkSvg.setAttribute("stroke-linecap", "round");
-      checkSvg.setAttribute("stroke-linejoin", "round");
-      const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-      polyline.setAttribute("points", "20 6 9 17 4 12");
-      checkSvg.appendChild(polyline);
-      reloadBtn.appendChild(checkSvg);
+      reloadBtn.appendChild(createIconSvg("polyline", { points: "20 6 9 17 4 12" }, "", "#10b981", "2.5"));
 
       setTimeout(() => {
         reloadBtn.textContent = "";
-        reloadBtn.appendChild(
-          createReloadSvg("reload-icon", "M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67")
-        );
+        reloadBtn.appendChild(createIconSvg("path", reloadPath, "reload-icon"));
         reloadBtn.disabled = false;
       }, 800);
     }, 450);

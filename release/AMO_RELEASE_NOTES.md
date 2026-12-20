@@ -1,6 +1,37 @@
-# Twitch DVR v1.6 - Release Notes
+# Twitch DVR v1.8 - Release Notes
 
-What's New in Version 1.6:
+What's New in Version 1.8:
+
+- More reliable clips, recordings, and Full VOD downloads:
+  - Canceling a download now works right away, even while it is still preparing.
+  - Clips, recordings, and Full VOD downloads no longer conflict with each other, and switching channels stops active clip or full-stream downloads cleanly.
+  - If a download hits an error, it stops cleanly instead of continuing in the background.
+  - Improved handling when stream quality changes mid-clip and fixed issues reading some Twitch playlists.
+  - Made back-to-back recordings safer so finishing one recording cannot interrupt a new one.
+
+- Better DVR, speed control, and Continue VOD behavior:
+  - Prevented DVR info from accidentally being picked up from another channel.
+  - Improved Continue VOD so it does not jump to an older video from earlier in the day when a stream has archiving turned off.
+  - Fixed paused streams drifting away from their true timestamp before continuing on the VOD.
+  - Allowed slower speeds (0.5x and 0.75x) on live streams without snapping back to 1x, and resets speed to 1x if you hide the speed button.
+  - Avoided slowing down unrelated Twitch requests when a page loads.
+
+- Lighter and cleaner:
+  - Reduced background CPU usage on busy Twitch chat pages.
+  - Removed an unused `downloads` permission and cleaned up old code.
+  - Dimmed the Shortcuts card in the popup when the extension is disabled, and updated the description to show the full 0.5x-2x speed range.
+
+---
+
+Previous Changes (v1.7):
+
+- Raid Handling for Continue VOD on Stream End:
+  - Triggers VOD continuation right away when a raid banner/overlay appears and the archive VOD is ready, instead of waiting for `user.stream` to go offline while Twitch's raid countdown redirects away.
+  - Recovers the rewound channel's VOD snapshot across Twitch raid redirects (`?referrer=raid` via SPA navigation or full page reload), stops any active recording cleanly, and prevents the continuation banner from cancelling on the raided channel URL.
+
+---
+
+Previous Changes (v1.6):
 
 - Fixed Continue VOD on Stream End Reliability:
   - Fixed a timer-state leak where retry timers spawned during initial live-to-DVR playback transitions left `offlineCheckTimer` set after exiting, blocking later stream-end VOD continuation checks.

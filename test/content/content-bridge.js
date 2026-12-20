@@ -12,17 +12,11 @@
     vodId: null,
     vodCreatedAt: null,
     hasDvr: false,
-    updatedAt: 0,
   };
 
   function syncConfig(res) {
     const isEnabled = res.enabled !== false;
-    const enableInIncognitoMode =
-      res.enableInIncognitoMode !== undefined
-        ? res.enableInIncognitoMode !== false
-        : res.workWithoutLogin !== undefined
-          ? res.workWithoutLogin === true
-          : true;
+    const enableInIncognitoMode = res.enableInIncognitoMode !== false;
     const preventHomeAutoplay = res.preventHomeAutoplay === true;
 
     try {
@@ -36,7 +30,6 @@
         type: "TWITCH_REWIND_CONFIG",
         enabled: isEnabled,
         enableInIncognitoMode: enableInIncognitoMode,
-        workWithoutLogin: enableInIncognitoMode,
         preventHomeAutoplay: preventHomeAutoplay,
       },
       targetOrigin
@@ -86,7 +79,6 @@
       vodId: vId,
       vodCreatedAt: createdAt,
       hasDvr: Boolean(e.detail.hasDvr),
-      updatedAt: Date.now(),
     };
 
     try {

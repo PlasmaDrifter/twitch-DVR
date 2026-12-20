@@ -76,6 +76,23 @@ function formatTimeLabel(sec) {
   return `${s}s`;
 }
 
+function formatDurationLabel(sec) {
+  return sec >= 60 ? `${Math.round(sec / 60)}m` : `${Math.round(sec)}s`;
+}
+
+function nextPlaylistUri(lines, startIdx) {
+  for (let i = startIdx; i < lines.length; i++) {
+    const candidate = lines[i].trim();
+    if (!candidate) continue;
+    if (candidate.startsWith("#")) {
+      if (candidate.startsWith("#EXTINF:") || candidate.startsWith("#EXT-X-STREAM-INF:")) return null;
+      continue;
+    }
+    return candidate;
+  }
+  return null;
+}
+
 const MAX_PART_BYTES = 800 * 1024 * 1024; // 800 MB target cap per downloaded part
 const MAX_PART_SECONDS = 1800; // 30 minutes max per part when bitrate is unknown
 
@@ -161,7 +178,7 @@ async function fetchServerDvrClip(channel, durationSec, knownVodId, playheadInfo
   if (!tok?.value || !tok?.signature) throw new Error("Missing token signature");
 
   // 3. Fetch Usher Master Playlist
-  const usherUrl = `https://usher.ttvnw.net/vod/${vodId}.m3u8?nauth=${encodeURIComponent(tok.value)}&nauthsig=${tok.signature}&allow_source=true&player=twitchweb`;
+  const usherUrl = `https://usher.ttvnw.net/vod/${encodeURIComponent(vodId)}.m3u8?nauth=${encodeURIComponent(tok.value)}&nauthsig=${encodeURIComponent(tok.signature)}&allow_source=true&player=twitchweb`;
   const usherRes = await fetchWithTimeout(usherUrl);
   if (!usherRes.ok) throw new Error(`Usher request failed (${usherRes.status})`);
   const masterM3u8 = await usherRes.text();
@@ -174,9 +191,9 @@ async function fetchServerDvrClip(channel, durationSec, knownVodId, playheadInfo
     if (line.startsWith("#EXT-X-STREAM-INF:")) {
       const bwMatch = line.match(/BANDWIDTH=(\d+)/);
       const bw = bwMatch ? parseInt(bwMatch[1], 10) : 0;
-      const nextLine = masterLines[i + 1]?.trim();
-      if (nextLine && !nextLine.startsWith("#") && nextLine.includes(".m3u8")) {
-        variants.push({ bw, url: new URL(nextLine, usherUrl).href });
+      const nextUri = nextPlaylistUri(masterLines, i + 1);
+      if (nextUri && nextUri.includes(".m3u8")) {
+        variants.push({ bw, url: new URL(nextUri, usherUrl).href });
       }
     }
   }
@@ -211,15 +228,15 @@ async function fetchServerDvrClip(channel, durationSec, knownVodId, playheadInfo
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
-    if (line.startsWith("#EXT-X-MAP:URI=")) {
+    if (line.startsWith("#EXT-X-MAP:")) {
       const match = line.match(/URI="([^"]+)"/);
       if (match) currentInitMap = match[1];
     } else if (line.startsWith("#EXTINF:")) {
       const durMatch = line.match(/#EXTINF:([0-9.]+)/);
       const dur = durMatch ? parseFloat(durMatch[1]) : 10.0;
-      const nextLine = lines[i + 1]?.trim();
-      if (nextLine && !nextLine.startsWith("#")) {
-        segments.push({ dur, file: nextLine, initMap: currentInitMap });
+      const nextUri = nextPlaylistUri(lines, i + 1);
+      if (nextUri) {
+        segments.push({ dur, file: nextUri, initMap: currentInitMap });
         totalPlaylistDur += dur;
       }
     }
@@ -267,26 +284,17 @@ async function fetchServerDvrClip(channel, durationSec, knownVodId, playheadInfo
   const chosenSegments = segments.slice(startIdx, endIdx + 1);
   const baseUrl = variantUrl.substring(0, variantUrl.lastIndexOf("/") + 1);
   const activeInitMap = chosenSegments[0]?.initMap || currentInitMap;
-  const fullInitMapUrl = activeInitMap ? new URL(activeInitMap, baseUrl).href : null;
 
   const firstCleanFile = (chosenSegments[0]?.file || "").split(/[?#]/)[0];
   const isMp4 = Boolean(activeInitMap) || /\.(mp4|m4s)$/i.test(firstCleanFile);
   const ext = isMp4 ? "mp4" : "ts";
   const mimeType = isMp4 ? "video/mp4" : "video/mp2t";
 
-  const shouldSplit = Boolean(fromStart) || accumulatedDur > MAX_PART_SECONDS || (selectedBandwidth > 0 && (accumulatedDur * selectedBandwidth) / 8 > MAX_PART_BYTES);
-  const parts = shouldSplit
-    ? splitSegmentsIntoParts(chosenSegments, baseUrl, selectedBandwidth, currentInitMap)
-    : [{
-        segmentFiles: chosenSegments.map((seg) => seg.file),
-        initMapUrl: fullInitMapUrl,
-        durationSec: Math.round(accumulatedDur),
-      }];
+  // Always run through splitSegmentsIntoParts so mid-clip #EXT-X-MAP changes also split cleanly
+  const parts = splitSegmentsIntoParts(chosenSegments, baseUrl, selectedBandwidth, currentInitMap);
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const durLabel = fromStart
-    ? formatTimeLabel(accumulatedDur)
-    : (accumulatedDur >= 60 ? `${Math.round(accumulatedDur / 60)}m` : `${Math.round(accumulatedDur)}s`);
+  const durLabel = fromStart ? formatTimeLabel(accumulatedDur) : formatDurationLabel(accumulatedDur);
   const filePrefix = fromStart ? "Full" : (isRecording ? "Recording" : "Clip");
   const posLabel = (fromStart || isRecording) ? "" : (isRewound ? `_at_${formatTimeLabel(targetEndTime)}` : `_Last_${durLabel}`);
   const filename = `TwitchDVR_${safeChannel}_${filePrefix}_${durLabel}${posLabel}_${timestamp}.${ext}`;
@@ -306,8 +314,7 @@ async function fetchServerDvrClip(channel, durationSec, knownVodId, playheadInfo
   return {
     success: true,
     baseUrl,
-    segmentFiles: parts.length === 1 ? parts[0].segmentFiles : undefined,
-    initMapUrl: parts[0]?.initMapUrl || fullInitMapUrl,
+    initMapUrl: parts[0]?.initMapUrl || null,
     parts,
     totalParts: parts.length,
     filename,
@@ -322,7 +329,7 @@ async function fetchServerDvrClip(channel, durationSec, knownVodId, playheadInfo
   };
 }
 
-async function checkVodContinuation(channel, vodId) {
+async function checkVodContinuation(channel, vodId, expectedCreatedAt = null) {
   const cleanChannel = (channel || "").toLowerCase().trim();
   if (!cleanChannel) {
     return { isOffline: false, vodReady: false };
@@ -356,12 +363,23 @@ async function checkVodContinuation(channel, vodId) {
   let video = data?.data?.video || null;
 
   if (!video && !hasVod && stream === null) {
-    const recentEdge = data?.data?.user?.videos?.edges?.find((e) => e?.node?.id);
-    if (recentEdge?.node?.id) {
-      const createdMs = Date.parse(recentEdge.node.createdAt || "");
-      if (isNaN(createdMs) || Date.now() - createdMs < 24 * 60 * 60 * 1000) {
-        video = recentEdge.node;
+    const expectedMs = expectedCreatedAt ? Date.parse(expectedCreatedAt) : NaN;
+    const edges = data?.data?.user?.videos?.edges || [];
+    const matchingEdge = edges.find((e) => {
+      const node = e?.node;
+      if (!node?.id) return false;
+      const createdMs = Date.parse(node.createdAt || "");
+      if (!isNaN(expectedMs) && !isNaN(createdMs)) {
+        return Math.abs(createdMs - expectedMs) < 10 * 60 * 1000;
       }
+      if (node.status === "RECORDING") return true;
+      if (isNaN(createdMs)) return false;
+      const lengthMs = typeof node.lengthSeconds === "number" && node.lengthSeconds > 0 ? node.lengthSeconds * 1000 : 0;
+      const endedMs = createdMs + lengthMs;
+      return Date.now() - endedMs < 30 * 60 * 1000;
+    });
+    if (matchingEdge?.node?.id) {
+      video = matchingEdge.node;
     }
   }
 
@@ -382,7 +400,7 @@ async function checkVodContinuation(channel, vodId) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message && message.type === "CHECK_VOD_CONTINUATION") {
-    checkVodContinuation(message.channel, message.vodId)
+    checkVodContinuation(message.channel, message.vodId, message.createdAt || null)
       .then((res) => sendResponse({ success: true, ...res }))
       .catch((err) => {
         console.error("[Twitch DVR] checkVodContinuation error:", err);
@@ -405,21 +423,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         console.error("[Twitch DVR] fetchServerDvrClip error:", err);
         sendResponse({ success: false, error: err?.message || String(err), fallback: true });
       });
-    return true;
-  }
-
-  if (message && message.type === "DOWNLOAD_MEDIA" && message.url) {
-    chrome.downloads.download(
-      {
-        url: message.url,
-        filename: message.filename || "twitch-recording.webm",
-        saveAs: false,
-      },
-      (downloadId) => {
-        const lastErr = chrome.runtime.lastError;
-        sendResponse({ success: !lastErr && Boolean(downloadId), downloadId });
-      }
-    );
     return true;
   }
 });

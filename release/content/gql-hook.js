@@ -74,12 +74,14 @@
   }
 
   let currentChannel = getChannelFromUrl();
+  let currentVodId = null;
+  let currentVodCreatedAt = null;
   let activeVodFetchPromise = null;
   let vodLookupController = null;
 
   /**
    * Proactively queries Twitch GraphQL for the channel's active recording VOD.
-   * Ensures globalThis.vodID is populated before Twitch's player checks
+   * Ensures currentVodId is populated before Twitch's player checks
    * DVRAvailabilityQuery or content.dvrVideoID.
    *
    * @param {string} channel - Channel login name
@@ -105,8 +107,6 @@
           variables: { login: channel },
         }),
       });
-      clearTimeout(timeoutId);
-      timeoutId = null;
 
       if (controller.signal.aborted || channel !== currentChannel) return null;
       if (!res.ok) return null;
@@ -130,8 +130,8 @@
         return targetNode.id;
       }
     } catch (e) {
-      if (timeoutId) clearTimeout(timeoutId);
     } finally {
+      if (timeoutId) clearTimeout(timeoutId);
       if (vodLookupController === controller) {
         vodLookupController = null;
       }
@@ -156,36 +156,38 @@
 
   function syncRecordingVodNode(node) {
     if (!node?.id || !currentChannel) return false;
-    const vodChanged = globalThis.vodID !== node.id;
-    globalThis.vodID = node.id;
+    const vodChanged = currentVodId !== node.id;
+    currentVodId = node.id;
     try {
       document.documentElement.dataset.twitchDvrVodId = node.id;
     } catch (e) { }
+    let createdChanged = false;
     if (node.createdAt) {
-      globalThis.vodCreatedAt = node.createdAt;
+      createdChanged = currentVodCreatedAt !== node.createdAt;
+      currentVodCreatedAt = node.createdAt;
       try {
         document.documentElement.dataset.twitchDvrCreatedAt = node.createdAt;
       } catch (e) { }
     }
-    return vodChanged;
+    return vodChanged || createdChanged;
   }
 
   function broadcastStatus() {
     try {
-      if (globalThis.vodID) {
-        document.documentElement.dataset.twitchDvrVodId = globalThis.vodID;
+      if (currentVodId) {
+        document.documentElement.dataset.twitchDvrVodId = currentVodId;
       }
-      if (globalThis.vodCreatedAt) {
-        document.documentElement.dataset.twitchDvrCreatedAt = globalThis.vodCreatedAt;
+      if (currentVodCreatedAt) {
+        document.documentElement.dataset.twitchDvrCreatedAt = currentVodCreatedAt;
       }
     } catch (e) { }
     window.dispatchEvent(
       new CustomEvent("TWITCH_REWIND_STATUS_UPDATE", {
         detail: {
           channel: currentChannel,
-          vodId: globalThis.vodID || null,
-          vodCreatedAt: globalThis.vodCreatedAt || null,
-          hasDvr: Boolean(globalThis.vodID),
+          vodId: currentVodId || null,
+          vodCreatedAt: currentVodCreatedAt || null,
+          hasDvr: Boolean(currentVodId),
           enabled: isExtensionEnabled,
         },
       })
@@ -196,8 +198,8 @@
     const newChannel = getChannelFromUrl();
     if (newChannel !== currentChannel) {
       currentChannel = newChannel;
-      globalThis.vodID = null;
-      globalThis.vodCreatedAt = null;
+      currentVodId = null;
+      currentVodCreatedAt = null;
       if (vodLookupController) {
         vodLookupController.abort();
         vodLookupController = null;
@@ -246,7 +248,7 @@
       if (typeof event.data.enableInIncognitoMode === "boolean") enableInIncognitoMode = event.data.enableInIncognitoMode;
       if (typeof event.data.preventHomeAutoplay === "boolean") preventHomeAutoplay = event.data.preventHomeAutoplay;
 
-      if (!wasEnabled && isExtensionEnabled && currentChannel && !globalThis.vodID && !activeVodFetchPromise) {
+      if (!wasEnabled && isExtensionEnabled && currentChannel && !currentVodId && !activeVodFetchPromise) {
         startVodLookup(currentChannel);
       }
     } else if (event.data.type === "TWITCH_REWIND_REQUEST_STATUS") {
@@ -398,20 +400,14 @@
       if (desc && desc.get) return;
       if (desc && !desc.configurable) return;
 
+      let storedFallback = desc && "value" in desc ? desc.value : undefined;
       Object.defineProperty(obj, "dvrVideoID", {
         get() {
-          if (!shouldForceDvr()) return undefined;
-          return globalThis.vodID || undefined;
+          if (!shouldForceDvr()) return storedFallback;
+          return (currentChannel && currentVodId) || storedFallback || undefined;
         },
         set(val) {
-          if (val) {
-            Object.defineProperty(obj, "dvrVideoID", {
-              value: val,
-              writable: true,
-              enumerable: true,
-              configurable: true,
-            });
-          }
+          storedFallback = val || undefined;
         },
         enumerable: true,
         configurable: true,
@@ -492,19 +488,27 @@
   }
 
   function hookWebpackGlobal(globalName) {
+    function patchChunks(chunks) {
+      for (const chunk of chunks) {
+        try {
+          if (Array.isArray(chunk) && chunk[1]) patchModulesForDvr(chunk[1]);
+        } catch (e) { }
+      }
+    }
+
     function installHook(arr) {
       if (!arr || arr.__twitch_rewind_hooked__) return;
       arr.__twitch_rewind_hooked__ = true;
 
       if (Array.isArray(arr)) {
-        for (const chunk of arr) {
-          if (Array.isArray(chunk) && chunk[1]) {
-            patchModulesForDvr(chunk[1]);
-          }
-        }
+        patchChunks(arr);
       }
 
-      let currentPush = arr.push.bind(arr);
+      const origPush = arr.push.bind(arr);
+      let currentPush = function (...chunks) {
+        patchChunks(chunks);
+        return origPush(...chunks);
+      };
       try {
         Object.defineProperty(arr, "push", {
           configurable: true,
@@ -512,24 +516,15 @@
           get() { return currentPush; },
           set(newPush) {
             currentPush = function (...chunks) {
-              for (const chunk of chunks) {
-                try {
-                  if (Array.isArray(chunk) && chunk[1]) patchModulesForDvr(chunk[1]);
-                } catch (e) { }
-              }
+              patchChunks(chunks);
               return newPush.apply(this, chunks);
             };
           },
         });
       } catch (e) {
-        const fallbackPush = arr.push.bind(arr);
         arr.push = function (...chunks) {
-          for (const chunk of chunks) {
-            try {
-              if (Array.isArray(chunk) && chunk[1]) patchModulesForDvr(chunk[1]);
-            } catch (err) { }
-          }
-          return fallbackPush.apply(this, chunks);
+          patchChunks(chunks);
+          return origPush(...chunks);
         };
       }
     }
@@ -567,10 +562,62 @@
     }
   }
 
+  const DVR_WAIT_QUERIES = ["DVRVideoIDQuery", "DVRAvailabilityQuery"];
+
+  function shouldWaitForVodLookup(body) {
+    return typeof body === "string" && DVR_WAIT_QUERIES.some((q) => body.includes(q));
+  }
+
+  function extractRequestLogin(reqItem) {
+    const vars = reqItem?.variables;
+    if (!vars || typeof vars !== "object") return null;
+    const raw = vars.channelLogin || vars.login || vars.channel;
+    return typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : null;
+  }
+
+  function syncVodFromEntry(entry, expectedChannel, reqLogin) {
+    if (!entry || typeof entry !== "object" || !expectedChannel) return false;
+    if (reqLogin && reqLogin !== expectedChannel) return false;
+
+    let changed = false;
+    const seen = new Set();
+
+    function walk(val, inheritedLogin) {
+      if (!val || typeof val !== "object" || seen.has(val)) return;
+      seen.add(val);
+
+      if (Array.isArray(val)) {
+        for (const item of val) walk(item, inheritedLogin);
+        return;
+      }
+
+      const objLogin = typeof val.login === "string" ? val.login.toLowerCase() : inheritedLogin;
+      const loginMatches = !objLogin || objLogin === expectedChannel;
+
+      if (loginMatches && val.archiveVideo?.id && val.archiveVideo?.status === "RECORDING") {
+        if (syncRecordingVodNode(val.archiveVideo)) changed = true;
+      }
+      if (loginMatches && val.__typename === "VideoConnection" && Array.isArray(val.edges)) {
+        const recordingNode = val.edges.find((e) => e?.node?.status === "RECORDING")?.node;
+        if (syncRecordingVodNode(recordingNode)) changed = true;
+      }
+
+      for (const k of Object.keys(val)) {
+        walk(val[k], objLogin);
+      }
+    }
+
+    walk(entry, reqLogin || null);
+    return changed;
+  }
+
   // Exact robust GQL parsing that guarantees Twitch DVR activates
   window.fetch = async function (...args) {
     const shouldMod = shouldModifyRequest(args);
-    if (shouldMod && !globalThis.vodID && activeVodFetchPromise) {
+    const reqBody = shouldMod ? args[1]?.body : null;
+    const reqChannel = currentChannel;
+
+    if (shouldMod && reqChannel && !currentVodId && activeVodFetchPromise && shouldWaitForVodLookup(reqBody)) {
       let timerId = null;
       try {
         await Promise.race([
@@ -589,24 +636,12 @@
     if (!shouldMod) return response;
 
     const text = await response.text();
-    let vodChanged = false;
     let parsed;
     try {
       parsed = JSON.parse(text, (_, val) => {
         if (val && typeof val === "object" && "currentUser" in val && !Array.isArray(val)) {
           if (val.currentUser === null) isLoggedInUser = false;
           else if (typeof val.currentUser === "object") isLoggedInUser = true;
-        }
-        if (val?.archiveVideo?.id && val?.archiveVideo?.status === "RECORDING") {
-          if (syncRecordingVodNode(val.archiveVideo)) {
-            vodChanged = true;
-          }
-        }
-        if (val?.__typename === "VideoConnection" && Array.isArray(val.edges)) {
-          const recordingNode = val.edges.find((e) => e?.node?.status === "RECORDING")?.node;
-          if (syncRecordingVodNode(recordingNode)) {
-            vodChanged = true;
-          }
         }
         return val;
       });
@@ -616,6 +651,27 @@
         statusText: response.statusText,
         headers: response.headers,
       });
+    }
+
+    let vodChanged = false;
+    if (reqChannel && reqChannel === currentChannel) {
+      let reqParsed = null;
+      try {
+        reqParsed = JSON.parse(reqBody);
+      } catch (e) { }
+
+      if (Array.isArray(parsed) && Array.isArray(reqParsed)) {
+        for (let i = 0; i < parsed.length; i++) {
+          if (syncVodFromEntry(parsed[i], reqChannel, extractRequestLogin(reqParsed[i]))) {
+            vodChanged = true;
+          }
+        }
+      } else {
+        const reqLogin = !Array.isArray(reqParsed) ? extractRequestLogin(reqParsed) : null;
+        if (syncVodFromEntry(parsed, reqChannel, reqLogin)) {
+          vodChanged = true;
+        }
+      }
     }
 
     if (vodChanged) {
@@ -634,7 +690,7 @@
       keysToForceEnable.has(key)
         ? true
         : key === "vodID"
-          ? globalThis.vodID || val || ""
+          ? (currentChannel && currentVodId ? currentVodId : val)
           : val
     );
 
@@ -654,6 +710,7 @@
   // CORS-Compliant Server DVR Clip Downloader (runs in MAIN world)
   // -------------------------------------------------------------
   let activeClipDownload = false;
+  let activeClipRequestId = null;
   let clipAbortController = null;
 
   async function fetchSegmentWithRetry(url, attempts = 3, timeoutMs = 15000, externalSignal = null) {
@@ -716,8 +773,12 @@
   }
 
   async function handleServerClipDownload(clipData) {
+    const requestId = clipData?.requestId || null;
     if (activeClipDownload) {
-      window.postMessage({ type: "TDVR_CLIP_ERROR", error: "A clip download is already in progress" }, targetOrigin);
+      window.postMessage(
+        { type: "TDVR_CLIP_ERROR", error: "A clip download is already in progress", rejected: true, requestId },
+        targetOrigin
+      );
       return;
     }
 
@@ -734,18 +795,20 @@
       .filter((part) => part.urls.length > 0);
 
     if (resolvedParts.length === 0) {
-      window.postMessage({ type: "TDVR_CLIP_ERROR", error: "No segments found in clip metadata" }, targetOrigin);
+      window.postMessage({ type: "TDVR_CLIP_ERROR", error: "No segments found in clip metadata", requestId }, targetOrigin);
       return;
     }
 
     activeClipDownload = true;
+    activeClipRequestId = requestId;
     clipAbortController = new AbortController();
     const signal = clipAbortController.signal;
     const totalParts = resolvedParts.length;
     const durLabel = actualDuration >= 60 ? `${Math.round(actualDuration / 60)}m` : `${actualDuration}s`;
+    const defaultExt = mimeType === "video/mp2t" ? "ts" : "mp4";
     const defaultName = fromStart
-      ? `TwitchDVR_Full_${durLabel}.mp4`
-      : (isRecording ? `TwitchDVR_Recording_${durLabel}.mp4` : `TwitchDVR_Clip_${durLabel}.mp4`);
+      ? `TwitchDVR_Full_${durLabel}.${defaultExt}`
+      : (isRecording ? `TwitchDVR_Recording_${durLabel}.${defaultExt}` : `TwitchDVR_Clip_${durLabel}.${defaultExt}`);
     const initCache = new Map();
 
     try {
@@ -784,10 +847,11 @@
             buffers[idx] = await fetchSegmentWithRetry(part.urls[idx], 3, 15000, signal);
             completed++;
             const pct = Math.round((completed / totalSegments) * 100);
-            if (pct !== lastReportedPct) {
+            if (!signal.aborted && pct !== lastReportedPct) {
               lastReportedPct = pct;
               window.postMessage({
                 type: "TDVR_CLIP_PROGRESS",
+                requestId,
                 percent: pct,
                 partIndex: partIdx + 1,
                 totalParts,
@@ -822,6 +886,7 @@
 
       window.postMessage({
         type: "TDVR_CLIP_COMPLETE",
+        requestId,
         filename: filename || defaultName,
         actualDuration,
         totalParts,
@@ -832,17 +897,22 @@
       }, targetOrigin);
     } catch (err) {
       const cancelled = Boolean(signal.aborted);
+      if (!cancelled && clipAbortController) {
+        clipAbortController.abort();
+      }
       if (!cancelled) {
         console.error(LOG_PREFIX, "Server segment download error:", err);
       }
       window.postMessage({
         type: "TDVR_CLIP_ERROR",
+        requestId,
         error: cancelled ? "Download cancelled" : (err?.message || String(err)),
         cancelled,
         fromStart: Boolean(fromStart),
       }, targetOrigin);
     } finally {
       activeClipDownload = false;
+      activeClipRequestId = null;
       clipAbortController = null;
     }
   }
@@ -852,7 +922,7 @@
     if (e.data.type === "TDVR_DOWNLOAD_SERVER_CLIP") {
       handleServerClipDownload(e.data.clipData);
     } else if (e.data.type === "TDVR_CANCEL_SERVER_CLIP") {
-      if (clipAbortController) {
+      if (clipAbortController && (!e.data.requestId || e.data.requestId === activeClipRequestId)) {
         clipAbortController.abort();
       }
     }

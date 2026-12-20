@@ -23,8 +23,8 @@
   margin-left: 50px;
 }
 
-/* Rewind & Forward Buttons */
-.tdvr-icon-btn {
+/* Shared base styling for player control buttons */
+:is(.tdvr-icon-btn, .tdvr-speed-trigger, .tdvr-clip-btn, .tdvr-rec-btn, .tdvr-full-btn) {
   background: rgba(24, 24, 27, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #efeff1;
@@ -37,32 +37,40 @@
   gap: 4px;
   cursor: pointer;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
   user-select: none;
 }
 
-.tdvr-icon-btn:hover {
+:is(.tdvr-icon-btn, .tdvr-speed-trigger, .tdvr-clip-btn, .tdvr-rec-btn, .tdvr-full-btn):hover {
   background: rgba(255, 255, 255, 0.15);
   border-color: rgba(255, 255, 255, 0.3);
   color: #ffffff;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
-.tdvr-icon-btn:active {
+:is(.tdvr-icon-btn, .tdvr-speed-trigger, .tdvr-clip-btn, .tdvr-rec-btn, .tdvr-full-btn):active {
   transform: scale(0.95);
-  background: rgba(255, 255, 255, 0.22);
 }
 
-.tdvr-icon-btn svg {
+:is(.tdvr-icon-btn, .tdvr-speed-trigger, .tdvr-clip-btn, .tdvr-full-btn) svg {
   color: #adadb8;
   transition: color 0.15s ease;
 }
 
-.tdvr-icon-btn:hover svg {
+:is(.tdvr-icon-btn, .tdvr-speed-trigger, .tdvr-clip-btn, .tdvr-full-btn):hover svg {
   color: #ffffff;
+}
+
+/* Rewind & Forward Buttons */
+.tdvr-icon-btn {
+  font-size: 11.5px;
+}
+
+.tdvr-icon-btn:active {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .tdvr-btn-label {
@@ -71,116 +79,19 @@
 
 /* Compact Speed Trigger Button */
 .tdvr-speed-trigger {
-  background: rgba(24, 24, 27, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #efeff1;
-  height: 26px;
   padding: 0 8px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
-  cursor: pointer;
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   font-size: 11.5px;
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
-  user-select: none;
-}
-
-.tdvr-speed-trigger:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
 .tdvr-speed-trigger:active {
-  transform: scale(0.95);
   background: rgba(255, 255, 255, 0.22);
-}
-
-.tdvr-speed-trigger svg {
-  color: #adadb8;
-  transition: color 0.15s ease;
-}
-
-.tdvr-speed-trigger:hover svg {
-  color: #ffffff;
-}
-
-/* Quick Clip Button */
-.tdvr-clip-btn {
-  background: rgba(24, 24, 27, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #efeff1;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  transition: all 0.15s ease;
-  user-select: none;
-}
-
-.tdvr-clip-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-}
-
-.tdvr-clip-btn:active {
-  transform: scale(0.95);
-}
-
-.tdvr-clip-btn svg {
-  color: #adadb8;
-  transition: color 0.15s ease;
-}
-
-.tdvr-clip-btn:hover svg {
-  color: #ffffff;
 }
 
 /* Live Record Button */
 .tdvr-rec-btn {
-  background: rgba(24, 24, 27, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #efeff1;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 5px;
-  cursor: pointer;
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  transition: all 0.15s ease;
-  user-select: none;
-}
-
-.tdvr-rec-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-}
-
-.tdvr-rec-btn:active {
-  transform: scale(0.95);
 }
 
 .tdvr-rec-dot {
@@ -202,46 +113,6 @@
 }
 
 /* Full Stream Download Button */
-.tdvr-full-btn {
-  background: rgba(24, 24, 27, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #efeff1;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  cursor: pointer;
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  transition: all 0.15s ease;
-  user-select: none;
-}
-
-.tdvr-full-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-color: rgba(255, 255, 255, 0.3);
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-}
-
-.tdvr-full-btn:active {
-  transform: scale(0.95);
-}
-
-.tdvr-full-btn svg {
-  color: #adadb8;
-  transition: color 0.15s ease;
-}
-
-.tdvr-full-btn:hover svg {
-  color: #ffffff;
-}
-
 .tdvr-full-btn.downloading {
   background: rgba(119, 44, 232, 0.28);
   border-color: rgba(145, 70, 255, 0.65);

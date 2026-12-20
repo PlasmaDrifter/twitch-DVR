@@ -52,7 +52,7 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
   const targetOrigin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
 
-  let settings = {
+  const DEFAULT_SETTINGS = {
     enabled: true,
     enablePlayerButtons: true,
     enableSpeedButton: true,
@@ -68,6 +68,12 @@
     forwardButtons: { ...DEFAULT_SEEK_BUTTONS },
   };
 
+  let settings = {
+    ...DEFAULT_SETTINGS,
+    rewindButtons: { ...DEFAULT_SEEK_BUTTONS },
+    forwardButtons: { ...DEFAULT_SEEK_BUTTONS },
+  };
+
   let targetSpeed = 1.0;
   let hudTimeout = null;
   let lastRewoundState = null;
@@ -75,6 +81,7 @@
   let controlsWereInjected = false;
   let injectionScheduled = false;
   const OFFLINE_RETRY_DELAYS_MS = [2000, 3000, 3000, 4000, 4000, 5000];
+  const RAID_SNAPSHOT_STORAGE_KEY = "tdvr_last_rewind_snapshot";
   let lastDvrSnapshot = null;
   let lastDvrVideoEl = null;
   let liveEdgeClearTicks = 0;
@@ -83,6 +90,9 @@
   let offlineContinuationHandledForVod = null;
   let continuationCountdownTimer = null;
   let lastSeekTransitionAt = 0;
+  let lastRaidBannerSeenAt = 0;
+  let lastRaidBannerChannel = "";
+  let lastPersistedSnapshotAt = 0;
 
   function getChannelName() {
     const parts = window.location.pathname.split("/").filter(Boolean);
@@ -100,25 +110,27 @@
   function loadInitialSettings() {
     chrome.storage.local.get(
       {
-        enabled: true,
-        enablePlayerButtons: true,
-        enableSpeedButton: true,
-        enableClipButton: true,
-        enableRecordButton: true,
-        enableFullStreamButton: false,
-        clipDurationSeconds: 120,
-        recordingBitrate: 8500000,
-        enableHotkeys: true,
-        seekStepSeconds: 10,
-        continueVodOnOffline: true,
+        ...DEFAULT_SETTINGS,
         rewindButtons: { ...DEFAULT_SEEK_BUTTONS },
         forwardButtons: { ...DEFAULT_SEEK_BUTTONS },
       },
       (res) => {
         settings = { ...settings, ...res };
         if (settings.enabled && isLiveChannelPage()) {
+          const persistedRaid =
+            settings.continueVodOnOffline !== false && isRaidReferrerUrl()
+              ? consumePersistedRaidSnapshot(activeChannel)
+              : null;
           const video = getActiveVideo();
           if (video) bindVideoEvents(video);
+          if (persistedRaid) {
+            offlineCheckInFlight = true;
+            runOfflineContinuationCheck(
+              { ...persistedRaid, hasDvrSnapshot: true, fromRaid: true, expectedTabChannel: activeChannel },
+              0,
+              0
+            );
+          }
         }
         if (!settings.enabled || !settings.enablePlayerButtons || !isLiveChannelPage()) {
           removeInjectedControls();
@@ -153,6 +165,14 @@
       resetOfflineTracking();
       removeInjectedControls();
       return;
+    }
+
+    if (settings.enableSpeedButton === false && targetSpeed !== 1.0) {
+      targetSpeed = 1.0;
+      const video = getActiveVideo();
+      if (video && video.playbackRate !== 1.0) {
+        video.playbackRate = 1.0;
+      }
     }
 
     if (settings.continueVodOnOffline === false) {
@@ -216,8 +236,8 @@
 
   function showHud(text, durationMs) {
     let hud = document.getElementById("twitch-dvr-hud");
-    const targetContainer =
-      document.querySelector(".video-player, [data-a-target='video-player']") || document.body;
+    const root = getPlayerRoot();
+    const targetContainer = root && root !== document ? root : document.body;
 
     if (!hud) {
       hud = document.createElement("div");
@@ -368,14 +388,9 @@
     if (seekbarHit) {
       const { el: seekbar, rect } = seekbarHit;
       let streamDuration = null;
-
-      const createdAt = document.documentElement.dataset.twitchDvrCreatedAt;
-      if (createdAt) {
-        const startMs = new Date(createdAt).getTime();
-        if (!isNaN(startMs) && startMs > 0) {
-          const elSec = (Date.now() - startMs) / 1000;
-          if (elSec > 10) streamDuration = elSec;
-        }
+      const elapsedSec = getBroadcastElapsedSeconds();
+      if (elapsedSec !== null && elapsedSec > 10) {
+        streamDuration = elapsedSec;
       }
 
       if (!streamDuration) {
@@ -535,7 +550,7 @@
         const playerRoot = getPlayerRoot(video);
         const liveEdge = getLiveEdge(video);
         const atLive = !isInDvrMode(video, playerRoot) || (liveEdge !== null && liveEdge - video.currentTime < 2);
-        if (atLive) {
+        if (atLive && targetSpeed > 1.0) {
           setPlaybackSpeed(1.0);
         } else {
           video.playbackRate = targetSpeed;
@@ -551,7 +566,7 @@
       updateLiveBadge(video);
       updateDvrSnapshot(video);
 
-      if (targetSpeed !== 1.0) {
+      if (targetSpeed > 1.0) {
         const playerRoot = getPlayerRoot(video);
         const liveEdge = getLiveEdge(video);
         const atLive = !isInDvrMode(video, playerRoot) || (liveEdge !== null && liveEdge - video.currentTime < 2);
@@ -566,7 +581,7 @@
     });
 
     video.addEventListener("pause", () => {
-      updateDvrSnapshot(video, { fromPause: true });
+      updateDvrSnapshot(video, { fromPause: true, explicitPause: true });
     });
 
     const onVideoDrop = (e) => {
@@ -644,12 +659,63 @@
     return `${s}s`;
   }
 
+  const RAID_OVERLAY_SELECTOR =
+    '[data-a-target="raid-banner"], [data-test-selector="raid-banner"], [data-a-target="raid-pill"], [data-a-target="player-overlay-raid"], .raid-banner';
+
+  function hasRaidOverlay() {
+    return Boolean(document.querySelector(RAID_OVERLAY_SELECTOR));
+  }
+
   function hasOfflineOrRaidOverlay() {
+    if (hasRaidOverlay()) return true;
     return Boolean(
       document.querySelector(
-        '[data-a-target="player-overlay-offline"], [data-test-selector="channel-offline-banner"], [data-a-target="raid-banner"], [data-a-target="home-offline-hero"], [data-a-target="stream-offline-indicator"], .channel-status-info--offline, .home-offline-hero, .offline-embeds--wrapper'
+        '[data-a-target="player-overlay-offline"], [data-test-selector="channel-offline-banner"], [data-a-target="home-offline-hero"], [data-a-target="stream-offline-indicator"], .channel-status-info--offline, .home-offline-hero, .offline-embeds--wrapper'
       )
     );
+  }
+
+  function isRaidReferrerUrl() {
+    try {
+      const params = new URLSearchParams(window.location.search || "");
+      return params.get("referrer") === "raid";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function persistRewindSnapshotToSession(snapshot, force = false) {
+    if (!snapshot || !snapshot.channel) return;
+    const now = Date.now();
+    if (!force && now - lastPersistedSnapshotAt < 4000) return;
+    lastPersistedSnapshotAt = now;
+    try {
+      sessionStorage.setItem(
+        RAID_SNAPSHOT_STORAGE_KEY,
+        JSON.stringify({ ...snapshot, savedAt: now })
+      );
+    } catch (e) { }
+  }
+
+  function clearPersistedRewindSnapshot() {
+    lastPersistedSnapshotAt = 0;
+    try {
+      sessionStorage.removeItem(RAID_SNAPSHOT_STORAGE_KEY);
+    } catch (e) { }
+  }
+
+  function consumePersistedRaidSnapshot(currentChannel) {
+    try {
+      const raw = sessionStorage.getItem(RAID_SNAPSHOT_STORAGE_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(RAID_SNAPSHOT_STORAGE_KEY);
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.channel || parsed.channel === currentChannel) return null;
+      if (typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > 120000) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
   }
 
   function hasOfflineDropSignal(video, snapshot) {
@@ -691,11 +757,12 @@
     cancelOfflineContinuationBanner();
   }
 
-  function updateDvrSnapshot(video, { fromPause = false } = {}) {
+  function updateDvrSnapshot(video, { fromPause = false, explicitPause = false } = {}) {
     if (!settings.enabled || settings.continueVodOnOffline === false || !isLiveChannelPage() || !video) return;
     if (!activeChannel) return;
 
     const vodId = document.documentElement.dataset.twitchDvrVodId || null;
+    const createdAt = document.documentElement.dataset.twitchDvrCreatedAt || null;
     const playerRoot = getPlayerRoot(video);
     const inDvr = isInDvrMode(video, playerRoot);
     const skipToLiveActive = hasSkipToLiveButton(playerRoot);
@@ -735,6 +802,7 @@
             lastDvrSnapshot = null;
             lastDvrVideoEl = null;
             liveEdgeClearTicks = 0;
+            clearPersistedRewindSnapshot();
           }
         }
       } else if (skipToLiveActive || (curr > 0 && (offsetFromLive === null || offsetFromLive > 6))) {
@@ -743,16 +811,27 @@
         lastDvrSnapshot = {
           channel: activeChannel,
           vodId,
+          createdAt,
           positionSec: Math.floor(curr),
           offsetFromLive,
           isDvrMode: true,
         };
+        persistRewindSnapshotToSession(lastDvrSnapshot);
       }
       return;
     }
 
     // Live MSE mode: snapshot paused timestamp so long pauses before offline can still continue
     if (fromPause) {
+      const hasExistingPauseSnapshot =
+        !explicitPause &&
+        lastDvrSnapshot &&
+        !lastDvrSnapshot.isDvrMode &&
+        lastDvrSnapshot.channel === activeChannel &&
+        Boolean(lastDvrSnapshot.pausedAtMs) &&
+        lastDvrVideoEl === video;
+      if (hasExistingPauseSnapshot) return;
+
       const broadcastElapsed = getBroadcastElapsedSeconds();
       if (broadcastElapsed !== null) {
         const mseOffset = liveEdge !== null ? Math.max(0, liveEdge - curr) : 0;
@@ -763,11 +842,13 @@
           lastDvrSnapshot = {
             channel: activeChannel,
             vodId,
+            createdAt,
             positionSec: approxPos,
             offsetFromLive: mseOffset,
             isDvrMode: false,
             pausedAtMs: Date.now(),
           };
+          persistRewindSnapshotToSession(lastDvrSnapshot, true);
         }
       }
     } else if (playerHealthyForClear && lastDvrSnapshot) {
@@ -778,13 +859,15 @@
           lastDvrSnapshot = null;
           lastDvrVideoEl = null;
           liveEdgeClearTicks = 0;
+          clearPersistedRewindSnapshot();
         }
       }
     }
   }
 
-  function showVodContinuationBanner(snapshotChannel, vodId, resumeSec) {
+  function showVodContinuationBanner(snapshotChannel, vodId, resumeSec, { isRaid = false, tabChannel = null } = {}) {
     cancelOfflineContinuationBanner();
+    const expectedTabChannel = tabChannel || getChannelName();
     const timeParam = formatVodQueryTimestamp(resumeSec);
     const targetUrl = `https://www.twitch.tv/videos/${encodeURIComponent(vodId)}?t=${timeParam}`;
     const host = document.fullscreenElement || document.body;
@@ -797,7 +880,9 @@
 
     const messageSpan = document.createElement("span");
     const updateMsg = () => {
-      messageSpan.textContent = `Stream went offline. Continuing VOD at ${timeParam} in ${secondsLeft}s`;
+      messageSpan.textContent = isRaid
+        ? `Stream ended in a raid. Continuing ${snapshotChannel} VOD at ${timeParam} in ${secondsLeft}s`
+        : `Stream went offline. Continuing VOD at ${timeParam} in ${secondsLeft}s`;
     };
     updateMsg();
 
@@ -811,6 +896,7 @@
     continueBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       cancelOfflineContinuationBanner();
+      clearPersistedRewindSnapshot();
       window.location.assign(targetUrl);
     });
 
@@ -820,6 +906,10 @@
     cancelBtn.textContent = "Cancel";
     cancelBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      lastDvrSnapshot = null;
+      lastDvrVideoEl = null;
+      lastRaidBannerSeenAt = 0;
+      clearPersistedRewindSnapshot();
       cancelOfflineContinuationBanner();
     });
 
@@ -829,7 +919,7 @@
 
     continuationCountdownTimer = setInterval(() => {
       if (
-        getChannelName() !== snapshotChannel ||
+        getChannelName() !== expectedTabChannel ||
         !settings.enabled ||
         settings.continueVodOnOffline === false ||
         isRecordingLive ||
@@ -841,6 +931,7 @@
       secondsLeft -= 1;
       if (secondsLeft <= 0) {
         cancelOfflineContinuationBanner();
+        clearPersistedRewindSnapshot();
         window.location.assign(targetUrl);
       } else {
         updateMsg();
@@ -848,9 +939,9 @@
     }, 1000);
   }
 
-  function queryVodContinuation(channel, vodId) {
+  function queryVodContinuation(channel, vodId, createdAt = null) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage({ type: "CHECK_VOD_CONTINUATION", channel, vodId }, (res) => {
+      chrome.runtime.sendMessage({ type: "CHECK_VOD_CONTINUATION", channel, vodId, createdAt }, (res) => {
         if (chrome.runtime.lastError) {
           resolve(null);
           return;
@@ -870,30 +961,33 @@
 
   async function runOfflineContinuationCheck(snapshot, offlineAttempt = 0, vodAttempt = 0) {
     const handledKey = snapshot.vodId || `live:${snapshot.channel}`;
+    const expectedTabChannel = snapshot.expectedTabChannel || snapshot.channel;
     let scheduledRetry = false;
     clearOfflineCheckTimer();
     try {
       if (
         !settings.enabled ||
-        getChannelName() !== snapshot.channel ||
+        getChannelName() !== expectedTabChannel ||
         offlineContinuationHandledForVod === handledKey
       ) {
         return;
       }
 
-      const res = await queryVodContinuation(snapshot.channel, snapshot.vodId);
+      const res = await queryVodContinuation(snapshot.channel, snapshot.vodId, snapshot.createdAt || null);
       if (
         !res ||
         !res.success ||
-        getChannelName() !== snapshot.channel ||
+        getChannelName() !== expectedTabChannel ||
         offlineContinuationHandledForVod === handledKey
       ) {
         return;
       }
 
       let currentRes = res;
-      if (!currentRes.isOffline) {
-        if (snapshot.hasDvrSnapshot && (!lastDvrSnapshot || lastDvrSnapshot.channel !== snapshot.channel)) {
+      const raidActiveOnPage = !snapshot.fromRaid && hasRaidOverlay();
+      const treatAsRaidEnded = Boolean(snapshot.fromRaid) || (raidActiveOnPage && currentRes.vodReady);
+      if (!currentRes.isOffline && !treatAsRaidEnded) {
+        if (!snapshot.fromRaid && snapshot.hasDvrSnapshot && (!lastDvrSnapshot || lastDvrSnapshot.channel !== snapshot.channel)) {
           return;
         }
         const v = getActiveVideo();
@@ -910,14 +1004,14 @@
         return;
       }
 
-      const targetVodId = currentRes.resolvedVodId || snapshot.vodId || document.documentElement.dataset.twitchDvrVodId || null;
+      const targetVodId = currentRes.resolvedVodId || snapshot.vodId || (!snapshot.fromRaid ? document.documentElement.dataset.twitchDvrVodId : null) || null;
 
       // 1. Auto-stop and finish saving any active recording (or wait for in-flight download) before continuing
       if (isRecordingLive && recordingChannel === snapshot.channel) {
         await stopLiveRecording();
         await new Promise((r) => setTimeout(r, 1000));
         if (snapshot.hasDvrSnapshot && targetVodId && !currentRes.vodReady) {
-          const refreshed = await queryVodContinuation(snapshot.channel, targetVodId);
+          const refreshed = await queryVodContinuation(snapshot.channel, targetVodId, snapshot.createdAt || null);
           if (refreshed?.success) currentRes = refreshed;
         }
       } else if (activeServerDownloadPromise) {
@@ -926,7 +1020,7 @@
 
       if (
         !settings.enabled ||
-        getChannelName() !== snapshot.channel ||
+        getChannelName() !== expectedTabChannel ||
         offlineContinuationHandledForVod === handledKey
       ) {
         return;
@@ -966,7 +1060,10 @@
 
       offlineContinuationHandledForVod = handledKey;
       const resumeSec = Math.max(0, snapshot.positionSec - 2);
-      showVodContinuationBanner(snapshot.channel, finalVodId, resumeSec);
+      showVodContinuationBanner(snapshot.channel, finalVodId, resumeSec, {
+        isRaid: Boolean(snapshot.fromRaid || raidActiveOnPage),
+        tabChannel: expectedTabChannel,
+      });
     } catch (err) {
       console.error("[Twitch DVR] Offline check error:", err);
     } finally {
@@ -1212,13 +1309,18 @@
   let recordingChannel = "";
   let recordingVodId = null;
 
-  let liveSessionRecorder = null;
-  let liveSessionChunks = [];
-  let liveSessionStream = null;
-  let recorderStopPromise = null;
+  let activeLocalRecorder = null;
   let activeServerDownloadPromise = null;
   let resolveActiveServerDownload = null;
+  let nextDownloadRequestId = 1;
+  let activeDownloadRequestId = null;
+  let activeDownloadStage = null; // "fetching" | "downloading" | null
+  let activeDownloadIsRecording = false;
   let isDownloadingFullStream = false;
+
+  function formatDurationLabel(sec) {
+    return sec >= 60 ? `${Math.round(sec / 60)}m` : `${Math.round(sec)}s`;
+  }
 
   function updateFullStreamButtonState() {
     const btn = document.getElementById("tdvr-full-stream-button");
@@ -1236,22 +1338,60 @@
     }
   }
 
-  function beginServerDownloadWaiter() {
+  function beginServerDownloadWaiter({ fromStart = false, isRecording = false } = {}) {
+    const requestId = nextDownloadRequestId++;
+    activeDownloadRequestId = requestId;
+    activeDownloadStage = "fetching";
+    activeDownloadIsRecording = Boolean(isRecording);
+    if (fromStart) {
+      isDownloadingFullStream = true;
+      updateFullStreamButtonState();
+    }
     if (!activeServerDownloadPromise) {
       activeServerDownloadPromise = new Promise((resolve) => {
         resolveActiveServerDownload = resolve;
       });
     }
-    return activeServerDownloadPromise;
+    return { requestId, done: activeServerDownloadPromise };
   }
 
   function finishServerDownloadWaiter() {
+    activeDownloadRequestId = null;
+    activeDownloadStage = null;
+    activeDownloadIsRecording = false;
+    if (isDownloadingFullStream) {
+      isDownloadingFullStream = false;
+      updateFullStreamButtonState();
+    }
     if (resolveActiveServerDownload) {
       const resolveFn = resolveActiveServerDownload;
       resolveActiveServerDownload = null;
       activeServerDownloadPromise = null;
       resolveFn();
     }
+  }
+
+  function dispatchServerClipDownload(clipData, requestId) {
+    activeDownloadStage = "downloading";
+    window.postMessage(
+      {
+        type: "TDVR_DOWNLOAD_SERVER_CLIP",
+        clipData: { ...clipData, requestId },
+      },
+      targetOrigin
+    );
+  }
+
+  function cancelActiveDownload({ onlyNonRecording = false } = {}) {
+    if (!activeDownloadStage && !isDownloadingFullStream) return false;
+    if (onlyNonRecording && activeDownloadIsRecording) return false;
+    const reqId = activeDownloadRequestId;
+    const wasDownloading = activeDownloadStage === "downloading";
+    finishServerDownloadWaiter();
+    if (wasDownloading) {
+      window.postMessage({ type: "TDVR_CANCEL_SERVER_CLIP", requestId: reqId }, targetOrigin);
+    }
+    return true;
   }
 
   function getVideoStream(video) {
@@ -1320,13 +1460,13 @@
   }
 
   function startDedicatedLiveRecorder(video) {
-    cleanupDedicatedLiveRecorder();
+    cleanupLocalRecorder(activeLocalRecorder);
+    activeLocalRecorder = null;
     const v = video || getActiveVideo();
-    if (!v) return;
+    if (!v) return false;
 
     const stream = getVideoStream(v);
-    if (!stream) return;
-    liveSessionStream = stream;
+    if (!stream) return false;
 
     const mime = getSupportedMimeType();
     const videoBps = settings.recordingBitrate || 8500000;
@@ -1336,56 +1476,72 @@
     };
     if (mime) options.mimeType = mime;
 
+    let recorder = null;
     try {
-      liveSessionRecorder = new MediaRecorder(stream, options);
+      recorder = new MediaRecorder(stream, options);
     } catch (e) {
       try {
-        liveSessionRecorder = new MediaRecorder(stream);
+        recorder = new MediaRecorder(stream);
       } catch (err) {
-        cleanupDedicatedLiveRecorder();
-        return;
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (stopErr) { }
+        return false;
       }
     }
 
-    liveSessionChunks = [];
-    liveSessionRecorder.ondataavailable = (e) => {
+    const session = {
+      recorder,
+      stream,
+      chunks: [],
+      stopPromise: null,
+    };
+
+    recorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) {
-        liveSessionChunks.push(e.data);
+        session.chunks.push(e.data);
       }
     };
 
-    recorderStopPromise = new Promise((resolve) => {
-      liveSessionRecorder.onstop = () => resolve();
+    session.stopPromise = new Promise((resolve) => {
+      recorder.onstop = () => resolve();
     });
 
-    liveSessionRecorder.start(1000);
+    try {
+      recorder.start(1000);
+    } catch (e) {
+      cleanupLocalRecorder(session);
+      return false;
+    }
+
+    activeLocalRecorder = session;
+    return true;
   }
 
-  function cleanupDedicatedLiveRecorder() {
-    if (liveSessionRecorder) {
-      liveSessionRecorder.ondataavailable = null;
-      liveSessionRecorder.onstop = null;
-      if (liveSessionRecorder.state !== "inactive") {
-        try { liveSessionRecorder.stop(); } catch (e) { }
+  function cleanupLocalRecorder(session) {
+    if (!session) return;
+    if (session.recorder) {
+      session.recorder.ondataavailable = null;
+      session.recorder.onstop = null;
+      if (session.recorder.state !== "inactive") {
+        try { session.recorder.stop(); } catch (e) { }
       }
     }
-    liveSessionRecorder = null;
-    recorderStopPromise = null;
-    if (liveSessionStream) {
+    session.recorder = null;
+    session.stopPromise = null;
+    if (session.stream) {
       try {
-        liveSessionStream.getTracks().forEach((t) => t.stop());
+        session.stream.getTracks().forEach((t) => t.stop());
       } catch (e) { }
-      liveSessionStream = null;
+      session.stream = null;
     }
-    liveSessionChunks = [];
+    session.chunks = [];
   }
 
-  async function stopAndFinalizeLocalRecorder() {
-    if (!liveSessionRecorder) return;
-    if (liveSessionRecorder.state === "recording") {
-      const waitStop = recorderStopPromise || Promise.resolve();
+  async function stopAndFinalizeLocalRecorder(session) {
+    if (!session?.recorder) return;
+    if (session.recorder.state === "recording") {
+      const waitStop = session.stopPromise || Promise.resolve();
       try {
-        liveSessionRecorder.stop();
+        session.recorder.stop();
       } catch (e) { }
       await Promise.race([
         waitStop,
@@ -1394,17 +1550,17 @@
     }
   }
 
-  function saveDedicatedLiveRecording(elapsedSec, targetChannel) {
-    if (!liveSessionChunks || liveSessionChunks.length === 0) {
+  function saveDedicatedLiveRecording(session, elapsedSec, targetChannel) {
+    if (!session || !session.chunks || session.chunks.length === 0) {
       showHud("Recording empty");
-      cleanupDedicatedLiveRecorder();
+      cleanupLocalRecorder(session);
       return;
     }
 
-    const durLabel = elapsedSec >= 60 ? `${Math.round(elapsedSec / 60)}m` : `${elapsedSec}s`;
-    const mime = liveSessionRecorder?.mimeType || getSupportedMimeType() || "video/webm";
-    const blob = new Blob(liveSessionChunks, { type: mime });
-    liveSessionChunks = [];
+    const durLabel = formatDurationLabel(elapsedSec);
+    const mime = session.recorder?.mimeType || getSupportedMimeType() || "video/webm";
+    const blob = new Blob(session.chunks, { type: mime });
+    session.chunks = [];
 
     const url = URL.createObjectURL(blob);
     const channel = (targetChannel || getChannelName() || "twitch").replace(/[^a-z0-9_-]/gi, "_");
@@ -1423,7 +1579,7 @@
     }, 15000);
 
     showHud(`Saved ${durLabel} Recording`);
-    cleanupDedicatedLiveRecorder();
+    cleanupLocalRecorder(session);
   }
 
   function formatTimeLabel(sec) {
@@ -1469,16 +1625,21 @@
 
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data) return;
+    if (e.data.type === "TDVR_CLIP_ERROR" && e.data.rejected) {
+      showHud(`Download failed: ${e.data.error || "Download already in progress"}`, 3500);
+      return;
+    }
+    const msgReqId = e.data.requestId ?? null;
+    if (msgReqId !== activeDownloadRequestId) return;
+
     if (e.data.type === "TDVR_CLIP_PROGRESS") {
       const label = e.data.fromStart ? "full stream" : (e.data.isRecording ? "recording" : "clip");
       const partLabel = e.data.totalParts > 1 ? ` (Part ${e.data.partIndex}/${e.data.totalParts})` : "";
       showHud(`Downloading ${label}${partLabel}: ${e.data.percent}%`);
     } else if (e.data.type === "TDVR_CLIP_COMPLETE") {
       const durSec = e.data.actualDuration || settings.clipDurationSeconds || 120;
-      const durLabel = durSec >= 60 ? `${Math.round(durSec / 60)}m` : `${durSec}s`;
+      const durLabel = formatDurationLabel(durSec);
       if (e.data.fromStart) {
-        isDownloadingFullStream = false;
-        updateFullStreamButtonState();
         const partsNote = e.data.totalParts > 1 ? ` (${e.data.totalParts} parts)` : "";
         showHud(`Saved Full Stream${partsNote}`);
       } else if (e.data.isRecording) {
@@ -1490,10 +1651,6 @@
       }
       finishServerDownloadWaiter();
     } else if (e.data.type === "TDVR_CLIP_ERROR") {
-      if (e.data.fromStart || isDownloadingFullStream) {
-        isDownloadingFullStream = false;
-        updateFullStreamButtonState();
-      }
       if (e.data.cancelled) {
         showHud("Download cancelled");
       } else {
@@ -1505,11 +1662,13 @@
 
   function triggerFullStreamDownload() {
     if (isDownloadingFullStream) {
-      window.postMessage({ type: "TDVR_CANCEL_SERVER_CLIP" }, targetOrigin);
+      if (cancelActiveDownload()) {
+        showHud("Download cancelled");
+      }
       return;
     }
 
-    if (activeServerDownloadPromise) {
+    if (activeServerDownloadPromise || activeDownloadStage) {
       showHud("Another download is already in progress");
       return;
     }
@@ -1521,8 +1680,7 @@
     }
 
     const vodId = document.documentElement.dataset.twitchDvrVodId;
-    isDownloadingFullStream = true;
-    updateFullStreamButtonState();
+    const { requestId } = beginServerDownloadWaiter({ fromStart: true });
     showHud("Preparing full stream from start...");
 
     chrome.runtime.sendMessage(
@@ -1533,24 +1691,19 @@
         fromStart: true,
       },
       (res) => {
+        if (activeDownloadRequestId !== requestId || getChannelName() !== channel) {
+          return;
+        }
         if (chrome.runtime.lastError) {
           console.error("[Twitch DVR] Runtime error fetching full stream:", chrome.runtime.lastError);
         }
 
         if (hasClipSegments(res)) {
-          beginServerDownloadWaiter();
-          window.postMessage(
-            {
-              type: "TDVR_DOWNLOAD_SERVER_CLIP",
-              clipData: res,
-            },
-            targetOrigin
-          );
+          dispatchServerClipDownload(res, requestId);
           return;
         }
 
-        isDownloadingFullStream = false;
-        updateFullStreamButtonState();
+        finishServerDownloadWaiter();
         const errDetail = res?.error ? `Full stream unavailable: ${res.error}` : "Stream archive unavailable on Twitch";
         showHud(errDetail, 4000);
       }
@@ -1558,6 +1711,11 @@
   }
 
   function triggerQuickClip(durationSeconds) {
+    if (activeServerDownloadPromise || activeDownloadStage) {
+      showHud("Another download is already in progress");
+      return;
+    }
+
     const channel = getChannelName();
     if (!channel) {
       showHud("Open a live channel to clip");
@@ -1565,10 +1723,11 @@
     }
 
     const durSec = durationSeconds || settings.clipDurationSeconds || 120;
-    const durLabel = durSec >= 60 ? `${Math.round(durSec / 60)}m` : `${durSec}s`;
+    const durLabel = formatDurationLabel(durSec);
     const vodId = document.documentElement.dataset.twitchDvrVodId;
     const video = getActiveVideo();
     const playheadInfo = buildPlayheadInfo(video);
+    const { requestId } = beginServerDownloadWaiter();
 
     if (playheadInfo.isDvrMode && playheadInfo.currentTime !== null && playheadInfo.currentTime > 0) {
       showHud(`Clipping ${durLabel} at ${formatTimeLabel(playheadInfo.currentTime)}...`);
@@ -1585,22 +1744,19 @@
         playheadInfo,
       },
       (res) => {
+        if (activeDownloadRequestId !== requestId || getChannelName() !== channel) {
+          return;
+        }
         if (chrome.runtime.lastError) {
           console.error("[Twitch DVR] Runtime error fetching DVR clip:", chrome.runtime.lastError);
         }
 
         if (hasClipSegments(res)) {
-          beginServerDownloadWaiter();
-          window.postMessage(
-            {
-              type: "TDVR_DOWNLOAD_SERVER_CLIP",
-              clipData: res,
-            },
-            targetOrigin
-          );
+          dispatchServerClipDownload(res, requestId);
           return;
         }
 
+        finishServerDownloadWaiter();
         const errDetail = res?.error ? `Clip unavailable: ${res.error}` : "Stream archive unavailable on Twitch";
         showHud(errDetail, 4000);
       }
@@ -1616,16 +1772,19 @@
     }
 
     const v = getActiveVideo();
+    const vodId = document.documentElement.dataset.twitchDvrVodId || null;
+
+    // Only allocate local MediaRecorder fallback when VOD archive is not available
+    if (!vodId && !startDedicatedLiveRecorder(v)) {
+      showHud("Unable to start recording on this stream", 3500);
+      return;
+    }
+
     recordingChannel = channel;
-    recordingVodId = document.documentElement.dataset.twitchDvrVodId || null;
+    recordingVodId = vodId;
     isRecordingLive = true;
     recordingStartTime = Date.now();
     updateRecButtonState();
-
-    // Only allocate local MediaRecorder fallback when VOD archive is not available
-    if (!recordingVodId) {
-      startDedicatedLiveRecorder(v);
-    }
 
     if (recordingTimerInterval) clearInterval(recordingTimerInterval);
     recordingTimerInterval = setInterval(() => {
@@ -1643,9 +1802,11 @@
 
     const startTime = recordingStartTime;
     const elapsedSec = Math.max(1, Math.round((Date.now() - startTime) / 1000));
-    const durLabel = elapsedSec >= 60 ? `${Math.round(elapsedSec / 60)}m` : `${elapsedSec}s`;
+    const durLabel = formatDurationLabel(elapsedSec);
     const targetChannel = recordingChannel || getChannelName();
     const targetVodId = recordingVodId || document.documentElement.dataset.twitchDvrVodId || undefined;
+    const localRec = activeLocalRecorder;
+    activeLocalRecorder = null;
 
     isRecordingLive = false;
     recordingStartTime = 0;
@@ -1660,10 +1821,18 @@
     updateRecButtonState();
     broadcastRecordingStatus(false, "00:00");
 
-    const localFlushPromise = stopAndFinalizeLocalRecorder();
+    const localFlushPromise = stopAndFinalizeLocalRecorder(localRec);
 
     if (!targetChannel) {
-      return localFlushPromise.then(() => saveDedicatedLiveRecording(elapsedSec, "twitch"));
+      return localFlushPromise.then(() => saveDedicatedLiveRecording(localRec, elapsedSec, "twitch"));
+    }
+
+    if (activeServerDownloadPromise || activeDownloadStage) {
+      if (localRec) {
+        return localFlushPromise.then(() => saveDedicatedLiveRecording(localRec, elapsedSec, targetChannel));
+      }
+      showHud("Recording save skipped: another download is in progress", 3500);
+      return Promise.resolve();
     }
 
     // Live recordings always target the live broadcast edge (even if the viewer is watching behind)
@@ -1675,6 +1844,7 @@
       offsetFromLive: 0,
     };
 
+    const { requestId, done } = beginServerDownloadWaiter({ isRecording: true });
     showHud(`Saving ${durLabel} Recording...`);
 
     return new Promise((resolve) => {
@@ -1692,23 +1862,19 @@
             console.error("[Twitch DVR] Runtime error fetching DVR recording:", chrome.runtime.lastError);
           }
 
-          if (hasClipSegments(res)) {
-            cleanupDedicatedLiveRecorder();
-            const downloadDone = beginServerDownloadWaiter();
-            window.postMessage(
-              {
-                type: "TDVR_DOWNLOAD_SERVER_CLIP",
-                clipData: res,
-              },
-              targetOrigin
-            );
-            await downloadDone;
+          if (activeDownloadRequestId === requestId && hasClipSegments(res)) {
+            cleanupLocalRecorder(localRec);
+            dispatchServerClipDownload(res, requestId);
+            await done;
             resolve();
             return;
           }
 
+          if (activeDownloadRequestId === requestId) {
+            finishServerDownloadWaiter();
+          }
           await localFlushPromise;
-          saveDedicatedLiveRecording(elapsedSec, targetChannel);
+          saveDedicatedLiveRecording(localRec, elapsedSec, targetChannel);
           resolve();
         }
       );
@@ -1826,7 +1992,7 @@
         clipButton.id = "tdvr-clip-button";
         clipButton.className = "tdvr-clip-btn";
         const clipDurSec = settings.clipDurationSeconds || 120;
-        const clipDurLabel = clipDurSec >= 60 ? `${Math.round(clipDurSec / 60)}m` : `${clipDurSec}s`;
+        const clipDurLabel = formatDurationLabel(clipDurSec);
         clipButton.title = `Quick Clip: Save last ${clipDurLabel}`;
 
         const clipSvg = createSvgElement("svg", {
@@ -2043,11 +2209,19 @@
   // Runtime message handler from popup
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg?.type === "TDVR_TRIGGER_CLIP") {
+      if (!settings.enabled) {
+        sendResponse({ success: false, disabled: true });
+        return true;
+      }
       triggerQuickClip(msg.duration || settings.clipDurationSeconds || 120);
       sendResponse({ success: true });
       return true;
     }
     if (msg?.type === "TDVR_TOGGLE_RECORD") {
+      if (!settings.enabled) {
+        sendResponse({ success: false, disabled: true, isRecording: isRecordingLive });
+        return true;
+      }
       if (isRecordingLive) {
         stopLiveRecording();
       } else {
@@ -2069,18 +2243,28 @@
     const nextChannel = getChannelName();
     if (nextChannel === activeChannel) return;
 
-    if (isRecordingLive) {
-      stopLiveRecording();
-    }
-    if (isDownloadingFullStream) {
-      window.postMessage({ type: "TDVR_CANCEL_SERVER_CLIP" }, targetOrigin);
-      isDownloadingFullStream = false;
-    }
+    const prevChannel = activeChannel;
+    const prevSnapshot =
+      lastDvrSnapshot && lastDvrSnapshot.channel === prevChannel
+        ? { ...lastDvrSnapshot }
+        : consumePersistedRaidSnapshot(nextChannel);
+    const recentRaidBanner =
+      lastRaidBannerSeenAt > 0 &&
+      lastRaidBannerChannel === prevChannel &&
+      Date.now() - lastRaidBannerSeenAt < 25000;
+    const isRaidTransition = Boolean(
+      prevChannel && nextChannel && (isRaidReferrerUrl() || recentRaidBanner)
+    );
+
+    cancelActiveDownload({ onlyNonRecording: true });
+    const recStopPromise = isRecordingLive ? stopLiveRecording() : null;
 
     activeChannel = nextChannel;
     offlineContinuationHandledForVod = null;
-    finishServerDownloadWaiter();
+    lastRaidBannerSeenAt = 0;
+    lastRaidBannerChannel = "";
     resetOfflineTracking();
+    clearPersistedRewindSnapshot();
 
     if (targetSpeed !== 1.0) {
       targetSpeed = 1.0;
@@ -2093,6 +2277,25 @@
     removeInjectedControls();
     if (nextChannel && settings.enabled && settings.enablePlayerButtons) {
       scheduleInjection();
+    }
+
+    if (
+      isRaidTransition &&
+      settings.enabled &&
+      settings.continueVodOnOffline !== false &&
+      prevSnapshot &&
+      prevSnapshot.channel === prevChannel
+    ) {
+      const raidSnapshot = {
+        ...prevSnapshot,
+        hasDvrSnapshot: true,
+        fromRaid: true,
+        expectedTabChannel: nextChannel,
+      };
+      Promise.resolve(recStopPromise).finally(() => {
+        offlineCheckInFlight = true;
+        runOfflineContinuationCheck(raidSnapshot, 0, 0);
+      });
     }
   }
 
@@ -2110,45 +2313,48 @@
   window.addEventListener("TWITCH_REWIND_STATUS_UPDATE", handleStatusUpdate);
   window.addEventListener("popstate", handleChannelTransition);
 
-  // Debounced MutationObserver replaces continuous 1.5s polling
+  // Throttled MutationObserver limits DOM queries on high-frequency Twitch chat updates
   let mutationTimer = null;
   const observer = new MutationObserver(() => {
     if (getChannelName() !== activeChannel) {
       handleChannelTransition();
     }
 
-    if (settings.enabled && isLiveChannelPage()) {
+    if (!settings.enabled || mutationTimer) return;
+    mutationTimer = setTimeout(() => {
+      mutationTimer = null;
+      if (!settings.enabled) return;
+
+      const currentChannel = getChannelName();
+      if (currentChannel !== activeChannel) {
+        handleChannelTransition();
+      }
+      if (!currentChannel) return;
+
+      if (hasRaidOverlay()) {
+        lastRaidBannerSeenAt = Date.now();
+        lastRaidBannerChannel = activeChannel;
+      }
+
       const activeVideo = getActiveVideo();
       if (activeVideo && !activeVideo.__twitch_dvr_bound__) {
         bindVideoEvents(activeVideo);
       }
-    }
 
-    if (
-      settings.enabled &&
-      isLiveChannelPage() &&
-      ((settings.continueVodOnOffline !== false && lastDvrSnapshot && lastDvrSnapshot.channel === activeChannel) ||
-        (isRecordingLive && recordingChannel === activeChannel))
-    ) {
-      const v = getActiveVideo();
-      const dropSnapshot = lastDvrSnapshot && lastDvrSnapshot.channel === activeChannel
-        ? lastDvrSnapshot
-        : { isDvrMode: false };
-      if (hasOfflineDropSignal(v, dropSnapshot)) {
-        maybeScheduleOfflineCheck();
+      const watchOffline =
+        (settings.continueVodOnOffline !== false && lastDvrSnapshot && lastDvrSnapshot.channel === activeChannel) ||
+        (isRecordingLive && recordingChannel === activeChannel);
+      if (watchOffline) {
+        const dropSnapshot = lastDvrSnapshot && lastDvrSnapshot.channel === activeChannel
+          ? lastDvrSnapshot
+          : { isDvrMode: false };
+        if (hasOfflineDropSignal(activeVideo, dropSnapshot)) {
+          maybeScheduleOfflineCheck();
+        }
       }
-    }
 
-    if (!settings.enabled || !settings.enablePlayerButtons || !isLiveChannelPage()) return;
-    if (document.getElementById("tdvr-center-controls")) return;
-
-    if (mutationTimer) return;
-    mutationTimer = setTimeout(() => {
-      mutationTimer = null;
       if (
-        settings.enabled &&
         settings.enablePlayerButtons &&
-        isLiveChannelPage() &&
         !document.getElementById("tdvr-center-controls") &&
         (document.querySelector(".player-controls__left-control-group") ||
           document.querySelector('[data-a-target="player-controls"]') ||
@@ -2156,29 +2362,46 @@
       ) {
         injectControls();
       }
-    }, 250);
+    }, 200);
   });
 
   document.addEventListener(
     "click",
     (e) => {
-      if (!settings.enabled || !lastDvrSnapshot) return;
+      if (!settings.enabled) return;
       const target = e.target;
       if (!(target instanceof Element)) return;
-      const skipBtn = target.closest(
-        'button[aria-label="Skip to Live"], button[data-a-target="player-skip-to-live-button"]'
-      );
-      if (skipBtn) {
-        resetOfflineTracking();
+      if (lastDvrSnapshot) {
+        const skipBtn = target.closest(
+          'button[aria-label="Skip to Live"], button[data-a-target="player-skip-to-live-button"]'
+        );
+        if (skipBtn) {
+          resetOfflineTracking();
+          clearPersistedRewindSnapshot();
+          return;
+        }
+      }
+      if (lastRaidBannerSeenAt > 0) {
+        const raidBtn = target.closest(
+          '[data-a-target="raid-banner"] button, [data-test-selector="raid-banner"] button'
+        );
+        if (raidBtn && /leave|cancel/i.test(raidBtn.textContent || raidBtn.getAttribute("aria-label") || "")) {
+          lastRaidBannerSeenAt = 0;
+          lastRaidBannerChannel = "";
+        }
       }
     },
     true
   );
 
+  window.addEventListener("pagehide", () => {
+    if (lastDvrSnapshot && settings.enabled && settings.continueVodOnOffline !== false) {
+      persistRewindSnapshotToSession(lastDvrSnapshot, true);
+    }
+  });
+
   const observeTarget = document.body || document.documentElement;
   if (observeTarget) {
     observer.observe(observeTarget, { childList: true, subtree: true });
   }
-
-  scheduleInjection();
 })();
